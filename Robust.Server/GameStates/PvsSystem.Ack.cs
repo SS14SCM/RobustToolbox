@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Threading;
 using Prometheus;
 using Robust.Shared.Enums;
 using Robust.Shared.GameObjects;
@@ -40,15 +39,14 @@ internal sealed partial class PvsSystem
     ///     Processes queued client acks in parallel
     /// </summary>
     /// <param name="histogram"></param>
-    private WaitHandle? ProcessQueuedAcks()
+    private IParallelCompletion? ProcessQueuedAcks() // SCM
     {
         lock (PendingAcks)
         {
             if (PendingAcks.Count == 0)
                 return null;
 
-            _toAck.Clear();
-
+            // The list is cleared after the acknowledgement workers finish. // SCM
             foreach (var session in PendingAcks)
             {
                 if (session.Status != SessionStatus.Disconnected)
@@ -56,22 +54,28 @@ internal sealed partial class PvsSystem
             }
 
             PendingAcks.Clear();
+            // SCM-start
+            if (_toAck.Count == 0)
+                return null;
+            // SCM-end
         }
 
         if (!_async)
         {
-            using var _= Histogram.WithLabels("Process Acks").NewTimer();
+            using var _ = (_ackHistogram ??= Histogram.WithLabels("Process Acks")).NewTimer(); // SCM
             _parallelManager.ProcessNow(_ackJob, _ackJob.Count);
             return null;
         }
 
-        return _parallelManager.Process(_ackJob, _ackJob.Count);
+        return StartPvsJob(_stateWork, _ackJob, _ackJob.Count); // SCM
     }
 
-    private record struct PvsAckJob(PvsSystem _pvs) : IParallelRobustJob
+    // SCM-start
+    private sealed class PvsAckJob(PvsSystem pvs) : IParallelRobustJob
     {
+        private readonly PvsSystem _pvs = pvs;
         public int BatchSize => 2;
-        private PvsSystem _pvs = _pvs;
+        // SCM-end
         public int Count => _pvs._toAck.Count;
 
         public void Execute(int index)
@@ -87,10 +91,12 @@ internal sealed partial class PvsSystem
         }
     }
 
-    private record struct PvsChunkJob(PvsSystem _pvs) : IParallelRobustJob
+    // SCM-start
+    private sealed class PvsChunkJob(PvsSystem pvs) : IParallelRobustJob
     {
+        private readonly PvsSystem _pvs = pvs;
         public int BatchSize => 2;
-        private PvsSystem _pvs = _pvs;
+        // SCM-end
         public int Count => _pvs._dirtyChunks.Count;
 
         public void Execute(int index)
@@ -113,19 +119,20 @@ internal sealed partial class PvsSystem
     {
         var ackedTick = session.LastReceivedAck;
         List<PvsIndex>? ackedEnts;
+        var fromOverflow = false; // SCM
 
         if (session.Overflow != null && session.Overflow.Value.Tick <= ackedTick)
         {
             var (overflowTick, overflowEnts) = session.Overflow.Value;
             session.Overflow = null;
             ackedEnts = overflowEnts;
+            fromOverflow = true; // SCM
 
             // Even though the acked tick might be newer, we have no guarantee that the client received the cached tick,
             // so discard it unless they happen to be equal.
             if (overflowTick != ackedTick)
             {
-                _entDataListPool.Return(overflowEnts);
-                DebugTools.Assert(!session.PreviouslySent.Values.Contains(overflowEnts));
+                ReturnOverflowList(session, overflowEnts); // SCM
                 return;
             }
         }
@@ -146,5 +153,19 @@ internal sealed partial class PvsSystem
 
         // The client acked a tick. If they requested a full state, this ack happened some time after that, so we can safely set this to false
         session.RequestedFull = false;
+
+        // SCM-start
+        // Only the overflow entry has left the history. Keep normal entries for later ticks.
+        if (fromOverflow)
+            ReturnOverflowList(session, ackedEnts);
     }
+
+    private void ReturnOverflowList(PvsSession session, List<PvsIndex> entities)
+    {
+        DebugTools.Assert(!session.PreviouslySent.Values.Contains(entities));
+        // A gap in visibility updates can leave the previous list in use by the leave pass.
+        if (!ReferenceEquals(session.LastSent?.PreviouslySent, entities))
+            _entDataListPool.Return(entities);
+    }
+    // SCM-end
 }

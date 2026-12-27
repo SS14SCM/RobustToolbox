@@ -94,6 +94,11 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     /// </summary>
     public readonly List<EntityState> States = new();
 
+    // SCM-start
+    // Borrowed only for the current serialization pass, including replays.
+    public PvsSystem.ChangeBatch? ChangeLists;
+    // SCM-end
+
     /// <summary>
     /// Information about the current number of entities that are being sent to the player this tick. Used to enforce
     /// pvs budgets.
@@ -112,6 +117,7 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
 
     // TODO PVS support this properly. I.e., add a command, and remove from _seenAllEnts
     public bool DisableCulling;
+    public bool HasUnculledHistory; // SCM
 
     /// <summary>
     /// List of entities that have left the player's view this tick.
@@ -258,7 +264,11 @@ internal struct PvsMetadata
     {
         DebugTools.AssertEqual(NetEntity, comp.NetEntity);
         DebugTools.AssertEqual(VisMask, comp.VisibilityMask);
-        DebugTools.AssertEqual(LifeStage, comp.EntityLifeStage);
+        // SCM-start
+        // Compare the enum directly so successful validations do not box both values.
+        DebugTools.Assert(LifeStage == comp.EntityLifeStage,
+            $"Expected: {comp.EntityLifeStage} but was {LifeStage}");
+        // SCM-end
         DebugTools.Assert(LastModifiedTick == comp.EntityLastModifiedTick || LastModifiedTick.Value == 0);
     }
 }

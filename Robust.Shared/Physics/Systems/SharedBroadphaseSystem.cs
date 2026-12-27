@@ -45,7 +45,7 @@ namespace Robust.Shared.Physics.Systems
          * Hence we need to check which broadphases it does intersect and checkar for colliding bodies.
          */
 
-        private BroadphaseContactJob _contactJob;
+        private BroadphaseContactJob _contactJob = default!; // SCM
 
         public override void Initialize()
         {
@@ -214,6 +214,11 @@ namespace Robust.Shared.Physics.Systems
             }, enlargedAABB, true);
         }
 
+        // SCM-start
+        internal virtual void ProcessContactJob(IParallelRobustJob job, int count) =>
+            _parallel.ProcessNow(job, count);
+        // SCM-end
+
         /// <summary>
         /// Go through every single created, moved, or touched proxy on the map and try to find any new contacts that should be created.
         /// </summary>
@@ -242,11 +247,12 @@ namespace Robust.Shared.Physics.Systems
             // Handle grids first as they're not stored on map broadphase at all.
             HandleGridCollisions(movedGrids);
 
-            // EZ
+            // SCM-start
+            // Release the previous batch's proxies even when nothing else moves.
+            _contactJob.MoveBuffer.Clear();
             if (moveBuffer.Count == 0)
                 return;
-
-            _contactJob.MoveBuffer.Clear();
+            // SCM-end
 
             foreach (var proxy in moveBuffer)
             {
@@ -256,7 +262,7 @@ namespace Robust.Shared.Physics.Systems
 
             var count = moveBuffer.Count;
 
-            _parallel.ProcessNow(_contactJob, count);
+            ProcessContactJob(_contactJob, count); // SCM
 
             foreach (var (proxyA, proxyB, flags) in _contactJob.Pairs)
             {
@@ -307,8 +313,7 @@ namespace Robust.Shared.Physics.Systems
                 var fixture = _fixturesQuery.Comp(gridAUid);
                 var physics = _physicsQuery.Comp(gridAUid);
 
-                // This is just a rigid transform, exactly the same as gridAToWorld //TODO: Really shouldn't need this!
-                var gridAToWorldRigid = _physicsSystem.GetPhysicsTransform(gridAUid);
+                var gridAToWorldRigid = new Transform(worldPos, worldRot); // SCM
                 var state = (
                     new Entity<FixturesComponent, MapGridComponent, PhysicsComponent, TransformComponent>(gridAUid, fixture, gridAMapComp, physics, xform),
                     gridAToWorldRigid,
@@ -346,10 +351,12 @@ namespace Robust.Shared.Physics.Systems
                             return true;
                         }
 
-                        var (_, _, gridBToWorld, worldToGridB) =  tuple.xformSystem.GetWorldPositionRotationMatrixWithInv(collidingXform);
+                        // SCM-start
+                        var (gridBPos, gridBRot, gridBToWorld, worldToGridB) =
+                            tuple.xformSystem.GetWorldPositionRotationMatrixWithInv(collidingXform);
                         var gridBAabbInWorld = gridBToWorld.TransformBox(gridBMapComp.LocalAABB);
-                        // Same as gridBToWorld, just a rigid transform:
-                        var gridBToWorldRigid = tuple._physicsSystem.GetPhysicsTransform(gridBUid);
+                        var gridBToWorldRigid = new Transform(gridBPos, gridBRot);
+                        // SCM-end
 
                         // Get Grid2 AABB in grid1 ref
                         var intersectionAabbInGridA = tuple.gridA.Comp2.LocalAABB.Intersect(tuple.worldToGridA.TransformBox(gridBAabbInWorld));
@@ -449,16 +456,19 @@ namespace Robust.Shared.Physics.Systems
             }
 
             // If it's the same broadphase as our body's one then don't need to translate the AABB.
+            // SCM-start
+            BroadphaseComponent broadphaseComp;
             if (proxyBroad.Owner == broadphase)
             {
                 aabb = proxy.AABB;
+                broadphaseComp = proxyBroad;
             }
             else
             {
                 aabb = _transform.GetInvWorldMatrix(broadphase).TransformBox(worldAABB);
+                broadphaseComp = _broadphaseQuery.GetComponent(broadphase);
             }
-
-            var broadphaseComp = _broadphaseQuery.GetComponent(broadphase);
+            // SCM-end
             var state = (pairBuffer, _physicsSystem.MoveBuffer, this, _physicsSystem, proxy);
 
             QueryBroadphase(broadphaseComp.DynamicTree, state, aabb);
@@ -649,7 +659,7 @@ namespace Robust.Shared.Physics.Systems
 
         internal delegate void BroadphaseCallback<TState>(Entity<BroadphaseComponent> entity, ref TState state);
 
-        private record struct BroadphaseContactJob() : IParallelRobustJob
+        private sealed class BroadphaseContactJob : IParallelRobustJob // SCM
         {
             public SharedBroadphaseSystem System = default!;
             public SharedTransformSystem TransformSys = default!;
@@ -670,10 +680,12 @@ namespace Robust.Shared.Physics.Systems
             public void Execute(int index)
             {
                 var proxy = MoveBuffer[index];
-                var broadphaseUid = XformQuery.GetComponent(proxy.Entity).Broadphase?.Uid;
+                // SCM-start
+                var xform = XformQuery.GetComponent(proxy.Entity);
+                var broadphaseUid = xform.Broadphase?.Uid;
                 var worldAABB = TransformSys.GetWorldMatrix(broadphaseUid!.Value).TransformBox(proxy.AABB);
-
-                var mapUid = XformQuery.GetComponent(proxy.Entity).MapUid ?? EntityUid.Invalid;
+                var mapUid = xform.MapUid ?? EntityUid.Invalid;
+                // SCM-end
 
                 var broadphaseExpand = System.GetBroadphaseExpand(proxy.Body, FrameTime);
 

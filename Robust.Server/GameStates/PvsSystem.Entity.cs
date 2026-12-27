@@ -29,8 +29,17 @@ internal sealed partial class PvsSystem
     {
         var meta = ev.Entity.Comp;
 
-        _deletedEntities.Add(meta.NetEntity);
-        _deletedTick.Add(_gameTiming.CurTick);
+        // SCM-start
+        // Leave processing may still be running. Only read the session's history in BuildDeletions.
+        var mapHistory = PvsIndex.Invalid;
+        if (_pvsOverride.DeletionOrigins.Count != 0 &&
+            _pvsOverride.DeletionOrigins.TryGetValue(ev.Entity.Owner, out var map) &&
+            _xformQuery.TryGetComponent(ev.Entity.Owner, out var xform) && xform.MapUid == map &&
+            _metaQuery.TryGetComponent(map, out var root))
+            mapHistory = root.PvsData;
+
+        _deletedEntities.Add((meta.NetEntity, _gameTiming.CurTick, meta.PvsData, mapHistory));
+        // SCM-end
         RemoveEntityFromChunk(ev.Entity.Owner, meta);
     }
 

@@ -927,20 +927,25 @@ namespace Robust.Shared.GameObjects
         protected internal EntityUid AllocEntity(
             EntityPrototype? prototype,
             out MetaDataComponent metadata)
+            => AllocEntity(prototype, out metadata, 0); // SCM
+
+        // SCM-start
+        private EntityUid AllocEntity(EntityPrototype? prototype, out MetaDataComponent metadata, int eventCapacity)
         {
-            var entity = AllocEntity(out metadata);
+            var entity = AllocEntity(out metadata, eventCapacity);
+            // SCM-end
             metadata._entityPrototype = prototype;
             Dirty(entity, metadata, metadata);
             return entity;
         }
 
         /// <inheritdoc cref="AllocEntity(Robust.Shared.Prototypes.EntityPrototype?,out Robust.Shared.GameObjects.MetaDataComponent)"/>
-        internal EntityUid AllocEntity(EntityPrototype? prototype) => AllocEntity(prototype, out _);
+        internal EntityUid AllocEntity(EntityPrototype? prototype, int eventCapacity = 0) => AllocEntity(prototype, out _, eventCapacity); // SCM
 
         /// <summary>
         ///     Allocates an entity and stores it but does not load components or do initialization.
         /// </summary>
-        private EntityUid AllocEntity(out MetaDataComponent metadata)
+        private EntityUid AllocEntity(out MetaDataComponent metadata, int eventCapacity = 0) // SCM
         {
             ThreadCheck();
 
@@ -966,7 +971,7 @@ namespace Robust.Shared.GameObjects
 
             // we want this called before adding components
             EntityAdded?.Invoke((uid, metadata));
-            EventBusInternal.OnEntityAdded(uid);
+            EventBusInternal.OnEntityAdded(uid, eventCapacity); // SCM
 
             Entities.Add(uid);
             // add the required MetaDataComponent directly.

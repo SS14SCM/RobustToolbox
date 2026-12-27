@@ -31,6 +31,55 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     /// </summary>
     internal readonly HashSet<EntityUid> RangeLimited = new();
 
+    // SCM-start
+    internal readonly Dictionary<EntityUid, EntityUid> DeletionOrigins = new();
+
+    /// <summary>
+    /// Only for new entities private to an isolated map. Imported entities can have pending references elsewhere.
+    /// </summary>
+    public void LimitDeletionToMap(EntityUid uid, EntityUid map) => DeletionOrigins[uid] = map;
+    // SCM-end
+
+    // SCM-start
+    internal bool[]? ShareableStates { get; private set; }
+
+    /// <summary>
+    /// Opt in at startup only for generated states that depend solely on the component and baseline.
+    /// These states must be safe to serialize concurrently without mutation.
+    /// </summary>
+    public void ShareGeneratedState<T>() where T : IComponent, new()
+    {
+        var factory = EntityManager.ComponentFactory;
+        if (!typeof(T).IsDefined(typeof(Robust.Shared.Analyzers.AutoGenerateComponentStateAttribute), false) ||
+            factory.GetRegistration<T>().NetID is not { } id)
+            throw new ArgumentException($"Expected a generated network state for {typeof(T)}");
+
+        RegisterSharedState(id);
+    }
+
+    /// <summary>
+    /// Opt in only when the transform and physics handlers are independent of the receiving player.
+    /// Both handlers use the exact baseline and must never mutate the resulting snapshot.
+    /// </summary>
+    public void ShareMotionStates()
+    {
+        var factory = EntityManager.ComponentFactory;
+        RegisterSharedState(factory.GetRegistration<TransformComponent>().NetID!.Value);
+        RegisterSharedState(factory.GetRegistration<Robust.Shared.Physics.Components.PhysicsComponent>().NetID!.Value);
+    }
+
+    private void RegisterSharedState(ushort id)
+    {
+        var factory = EntityManager.ComponentFactory;
+        // Publish a fresh table so readers never observe a registration in progress.
+        var types = ShareableStates == null
+            ? new bool[factory.NetworkedComponents!.Count]
+            : (bool[]) ShareableStates.Clone();
+        types[id] = true;
+        ShareableStates = types;
+    }
+    // SCM-end
+
     public override void Initialize()
     {
         base.Initialize();
@@ -142,6 +191,7 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
     private void Clear(EntityUid uid)
     {
         RangeLimited.Remove(uid);
+        DeletionOrigins.Remove(uid); // SCM
 
         if (!_hasOverride.Remove(uid))
             return;

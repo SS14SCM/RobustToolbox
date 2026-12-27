@@ -95,6 +95,8 @@ internal sealed partial class PvsSystem
     // SCM-start
     private float _evictSeconds;
     private float _evictIntervalSeconds;
+    private bool _sweepsEnabled;
+    private uint _nextSweepPhase;
 
     private void OnEvictSecondsChanged(float value) => _evictSeconds = value;
 
@@ -104,7 +106,28 @@ internal sealed partial class PvsSystem
     private void UpdateEvictTicks()
     {
         _evictAgeTicks = SecondsToTicks(_evictSeconds);
-        _evictIntervalTicks = Math.Max(1, SecondsToTicks(_evictIntervalSeconds));
+        var interval = Math.Max(1u, SecondsToTicks(_evictIntervalSeconds));
+        var enabled = CullingEnabled && _evictAgeTicks > 0 && _evictBudget > 0 && _gameTiming.CurTick.Value > _evictAgeTicks;
+        var reschedule = enabled && (!_sweepsEnabled || interval != _evictIntervalTicks);
+        _evictIntervalTicks = interval;
+        _sweepsEnabled = enabled;
+        if (!reschedule)
+            return;
+
+        // Spread the first sweep over one interval, preserving each session's cursor and pending evictions.
+        _nextSweepPhase = 0;
+        foreach (var session in PlayerData.Values)
+            ScheduleFirstSweep(session);
+    }
+
+    private void ScheduleFirstSweep(PvsSession session)
+    {
+        // Use the server clock so players joining on successive ticks also get distinct phases.
+        var now = _gameTiming.CurTick;
+        var phase = _nextSweepPhase++ % _evictIntervalTicks;
+        var current = now.Value % _evictIntervalTicks;
+        var delay = phase >= current ? phase - current : _evictIntervalTicks - (current - phase);
+        session.NextEvictionSweep = now + delay;
     }
     // SCM-end
 
@@ -127,10 +150,7 @@ internal sealed partial class PvsSystem
     private void SweepEvictions(PvsSession session)
     {
         var curTick = _gameTiming.CurTick;
-        if (_evictAgeTicks == 0 || _evictBudget == 0 || curTick.Value <= _evictAgeTicks)
-            return;
-
-        if (curTick < session.NextEvictionSweep)
+        if (!_sweepsEnabled || curTick < session.NextEvictionSweep) // SCM
             return;
 
         session.NextEvictionSweep = new GameTick(curTick.Value + _evictIntervalTicks);
@@ -190,6 +210,14 @@ internal sealed partial class PvsSystem
         return false;
     }
 
+    // SCM-start
+    private static bool NeverSent(PvsSession session, PvsIndex index)
+    {
+        ref var data = ref session.DataMemory.GetRef(index.Index);
+        return data.LastSeen == GameTick.Zero && data.Evicted == GameTick.Zero;
+    }
+    // SCM-end
+
     /// <summary>
     /// Fills <see cref="PvsSession.Deletions"/> with the deletions this client still needs: global deletions newer
     /// than its last ack and its own evictions. Evictions the client has acked are dropped.
@@ -200,13 +228,21 @@ internal sealed partial class PvsSystem
         var deletions = session.Deletions;
         deletions.Clear();
 
-        var deleted = CollectionsMarshal.AsSpan(_deletedEntities);
-        var ticks = CollectionsMarshal.AsSpan(_deletedTick);
-        for (var i = 0; i < deleted.Length; i++)
+        // SCM-start
+        foreach (var (entity, tick, history, mapHistory) in CollectionsMarshal.AsSpan(_deletedEntities))
         {
-            if (ticks[i] > fromTick)
-                deletions.Add(deleted[i]);
+            if (tick <= fromTick)
+                continue;
+
+            // A viewer of the map may have pending references even to an unseen child.
+            if (mapHistory != PvsIndex.Invalid && history != PvsIndex.Invalid &&
+                tick > _historyClearedThrough && !session.HasUnculledHistory &&
+                NeverSent(session, mapHistory) && NeverSent(session, history))
+                continue;
+
+            deletions.Add(entity);
         }
+        // SCM-end
 
         var evicted = session.Evicted;
         for (var i = evicted.Count - 1; i >= 0; i--)

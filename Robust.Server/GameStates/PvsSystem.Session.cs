@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Robust.Shared.Enums;
@@ -31,6 +30,10 @@ internal sealed partial class PvsSystem
         {
             var memoryRegion = CreateSessionDataMemory();
             PlayerData[session] = pvsSession = new(session, memoryRegion);
+            // SCM-start
+            if (_sweepsEnabled)
+                ScheduleFirstSweep(pvsSession);
+            // SCM-end
         }
 
         return pvsSession;
@@ -62,7 +65,22 @@ internal sealed partial class PvsSystem
 
         // lastAck varies with each client based on lag and such, we can't just make 1 global state and send it to everyone
 
-        DebugTools.Assert(session.States.Select(x=> x.NetEntity).ToHashSet().Count == session.States.Count);
+        // SCM-start
+#if DEBUG
+        if (session.States.Count > 1)
+        {
+            // VerifySessionData is finished with this scratch set. Don't retain a full unculled snapshot.
+            var unique = session.ToSendSet;
+            if (session.States.Count > unique.Capacity)
+                unique = new HashSet<NetEntity>(session.States.Count);
+            else
+                unique.Clear();
+
+            foreach (var entity in session.States)
+                DebugTools.Assert(unique.Add(entity.NetEntity));
+        }
+#endif
+        // SCM-end
         var state = new GameState(
             session.FromTick,
             _gameTiming.CurTick,
@@ -159,6 +177,10 @@ internal sealed partial class PvsSystem
     {
         if (e.NewStatus == SessionStatus.Disconnected)
             _disconnected.Add(e.Session);
+        // SCM-start
+        else if (e.NewStatus == SessionStatus.InGame)
+            PrepareSendWorker(true);
+        // SCM-end
     }
 
     private void ClearSendHistory(PvsSession session)
