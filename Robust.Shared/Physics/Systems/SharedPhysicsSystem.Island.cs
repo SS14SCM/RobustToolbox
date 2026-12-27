@@ -175,7 +175,10 @@ public abstract partial class SharedPhysicsSystem
     }
 
     // Caching for island generation.
-    private readonly HashSet<Entity<PhysicsComponent, TransformComponent>> _islandSet = new(64);
+    // SCM-start
+    // Bodies are already marked when pushed. Only keep references for clearing that mark in Cleanup.
+    private readonly List<PhysicsComponent> _islandBodies = new(64);
+    // SCM-end
     private readonly Stack<Entity<PhysicsComponent, TransformComponent>> _bodyStack = new(64);
     private readonly List<Entity<PhysicsComponent, TransformComponent>> _awakeBodyList = new(256);
     private readonly List<IslandData> _islands = new(MaxIslands);
@@ -331,7 +334,7 @@ public abstract partial class SharedPhysicsSystem
     {
         // Build and simulated islands from awake bodies.
         _bodyStack.EnsureCapacity(AwakeBodies.Count);
-        _islandSet.EnsureCapacity(AwakeBodies.Count);
+        _islandBodies.EnsureCapacity(AwakeBodies.Count); // SCM
         _awakeBodyList.AddRange(AwakeBodies);
 
         var islandIndex = 0;
@@ -405,7 +408,7 @@ public abstract partial class SharedPhysicsSystem
 
                 bodies.Add(bodyEnt);
 
-                _islandSet.Add(bodyEnt);
+                _islandBodies.Add(body); // SCM
 
                 // Static bodies don't propagate islands
                 if (body.BodyType == BodyType.Static) continue;
@@ -641,10 +644,8 @@ public abstract partial class SharedPhysicsSystem
 
     protected virtual void Cleanup(float frameTime)
     {
-        foreach (var bodyEnt in _islandSet)
+        foreach (var body in _islandBodies) // SCM
         {
-            var body = bodyEnt.Comp1;
-
             if (!body.Island || body.Deleted)
             {
                 continue;
@@ -656,13 +657,18 @@ public abstract partial class SharedPhysicsSystem
             // So Box2D would update broadphase here buutttt we'll just wait until MoveEvent queue is used.
         }
 
-        _islandSet.Clear();
+        _islandBodies.Clear(); // SCM
         _bodyStack.Clear();
         _awakeBodyList.Clear();
     }
 
     private void SolveIslands(float frameTime, float dtRatio, float invDt, bool prediction)
     {
+        // SCM-start
+        if (_islands.Count == 0)
+            return;
+        // SCM-end
+
         var iBegin = 0;
         var data = new SolverData(
             frameTime,
@@ -731,12 +737,22 @@ public abstract partial class SharedPhysicsSystem
             iBegin++;
         }
 
-        Parallel.For(iBegin, islands.Length, options, i =>
+        // SCM-start
+        var remaining = islands[iBegin..];
+        if (remaining.Length == 1 || (_netMan.IsServer && IsSmallBatch(remaining)))
         {
-            var islands = CollectionsMarshal.AsSpan(_islands); // slop language makes me do this because its not rust and doesnt have lifetimes, cant use islands from above
-            ref var island = ref islands[i];
-            SolveIsland(ref island, in data, null, prediction, solvedPositions, solvedAngles, linearVelocities, angularVelocities, sleepStatus);
-        });
+            foreach (ref var island in remaining)
+                SolveIsland(ref island, in data, null, prediction, solvedPositions, solvedAngles, linearVelocities, angularVelocities, sleepStatus);
+        }
+        else if (iBegin < islands.Length)
+        {
+            Parallel.For(iBegin, islands.Length, options, i =>
+            {
+                ref var island = ref CollectionsMarshal.AsSpan(_islands)[i];
+                SolveIsland(ref island, in data, null, prediction, solvedPositions, solvedAngles, linearVelocities, angularVelocities, sleepStatus);
+            });
+        }
+        // SCM-end
 
         // Update data sequentially
         for (var i = 0; i < islands.Length; i++)
@@ -754,6 +770,28 @@ public abstract partial class SharedPhysicsSystem
         ArrayPool<float>.Shared.Return(angularVelocities);
         ArrayPool<bool>.Shared.Return(sleepStatus);
     }
+
+    // SCM-start
+    // Scheduling workers for a few small contacts alongside the lone island can cost more than solving them.
+    private static bool IsSmallBatch(ReadOnlySpan<IslandData> islands)
+    {
+        if (islands.Length is < 2 or > 4)
+            return false;
+
+        var work = 0;
+        foreach (ref readonly var island in islands)
+        {
+            if (island.LoneIsland)
+                continue;
+
+            work += island.Bodies.Count + island.Contacts.Count;
+            if (work > 16 || island.Joints.Count != 0)
+                return false;
+        }
+
+        return true;
+    }
+    // SCM-end
 
     /// <summary>
     /// If this is the first time a body has been updated this tick update its position for lerping.
@@ -1084,6 +1122,12 @@ public abstract partial class SharedPhysicsSystem
 
     private void FinalisePositions(int start, int end, int offset, List<Entity<PhysicsComponent, TransformComponent>> bodies, Vector2[] positions, float[] angles, Vector2[] solvedPositions, float[] solvedAngles)
     {
+        // SCM-start: UpdateBodies applies transforms only after all solver batches finish.
+        EntityUid? lastParent = null;
+        var parentRot = default(Robust.Shared.Maths.Angle);
+        var parentInvMatrix = default(Matrix3x2);
+        // SCM-end
+
         for (var i = start; i < end; i++)
         {
             var ent = bodies[i];
@@ -1093,12 +1137,18 @@ public abstract partial class SharedPhysicsSystem
                 continue;
 
             var xform = ent.Comp2;
-            // TODO: Root cause out why this TryComp is necessary.
-            // See https://github.com/space-wizards/RobustToolbox/pull/6135
-            if (!TryComp(xform.ParentUid, out TransformComponent? transform))
-                continue;
+            // SCM-start
+            var parent = xform.ParentUid;
+            if (lastParent != parent)
+            {
+                // A parent can be missing. See https://github.com/space-wizards/RobustToolbox/pull/6135
+                if (!TryComp(parent, out TransformComponent? transform))
+                    continue;
 
-            var (_, parentRot, parentInvMatrix) = _transform.GetWorldPositionRotationInvMatrix(transform);
+                (_, parentRot, parentInvMatrix) = _transform.GetWorldPositionRotationInvMatrix(transform);
+                lastParent = parent;
+            }
+            // SCM-end
             var worldRot = (float) (parentRot + xform._localRotation);
 
             var angle = angles[i];

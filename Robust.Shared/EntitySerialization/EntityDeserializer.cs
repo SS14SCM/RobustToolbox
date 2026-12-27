@@ -503,15 +503,28 @@ public sealed partial class EntityDeserializer :
     {
         _stopwatch.Restart();
 
+        // SCM-start
+        var count = YamlEntities.Count;
+        Result.Entities.EnsureCapacity(count);
+        UidMap.EnsureCapacity(count);
+        Entities.EnsureCapacity(count);
+        // SCM-end
+
         foreach (var (protoId, ents) in Prototypes)
         {
             var proto = protoId == string.Empty
                 ? null
                 : _proto.Index<EntityPrototype>(protoId);
 
+            // SCM-start: Hint only. Map overrides and runtime components still use normal growth.
+            var eventCapacity = proto != null && ents.Count > 1
+                ? EntMan.EventBusInternal.GetEventCapacity(proto.Components)
+                : 0;
+
             foreach (var ent in ents)
             {
-                var entity = EntMan.AllocEntity(proto);
+                var entity = EntMan.AllocEntity(proto, ent.MissingComponents == null ? eventCapacity : 0);
+                // SCM-end
                 Result.Entities.Add(entity);
                 UidMap.Add(ent.YamlId, entity);
                 Entities.Add(entity, ent);
@@ -816,6 +829,7 @@ public sealed partial class EntityDeserializer :
     private void BuildEntityHierarchy()
     {
         _stopwatch.Restart();
+        SortedEntities.EnsureCapacity(Result.Entities.Count); // SCM
         var processed = new HashSet<EntityUid>(Result.Entities.Count);
 
         foreach (var ent in Result.Entities)

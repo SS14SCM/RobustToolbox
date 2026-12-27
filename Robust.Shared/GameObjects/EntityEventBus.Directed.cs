@@ -345,10 +345,24 @@ namespace Robust.Shared.GameObjects
             }
         }
 
-        public void OnEntityAdded(EntityUid e)
+        // SCM-start
+        internal int GetEventCapacity(Robust.Shared.Prototypes.ComponentRegistry components)
         {
-            EntAddEntity(e);
+            var count = 0;
+            foreach (var name in components.Keys)
+            {
+                if (_comFac.TryGetRegistration(name, out var registration))
+                    count += _eventSubs[registration.Idx.Value].Count;
+            }
+
+            return count;
         }
+
+        public void OnEntityAdded(EntityUid e, int eventCapacity = 0)
+        {
+            EntAddEntity(e, eventCapacity);
+        }
+        // SCM-end
 
         public void OnEntityDeleted(EntityUid e)
         {
@@ -422,11 +436,11 @@ namespace Robust.Shared.GameObjects
             _eventSubsInv.GetOrNew(eventType).Add(compType);
         }
 
-        private void EntAddEntity(EntityUid euid)
+        private void EntAddEntity(EntityUid euid, int eventCapacity) // SCM
         {
             // odds are at least 1 component will subscribe to an event on the entity, so just
             // preallocate the table now. Dispatch does not need to check this later.
-            _entEventTables.Add(euid, new EventTable());
+            _entEventTables.Add(euid, new EventTable(eventCapacity)); // SCM
         }
 
         private void EntRemoveEntity(EntityUid euid)
@@ -501,11 +515,13 @@ namespace Robust.Shared.GameObjects
 
             if (!table.SharedIndices)
             {
-                table.EventIndices.TrimExcess();
                 if (_sharedEventIndices.TryGetValue(table.EventIndices, out var shared))
                     table.EventIndices = shared;
                 else
+                {
+                    table.EventIndices.TrimExcess();
                     _sharedEventIndices.Add(table.EventIndices);
+                }
 
                 table.SharedIndices = true;
             }
@@ -913,22 +929,28 @@ namespace Robust.Shared.GameObjects
             // Free contains the first free linked list node, or -1 if there is none.
             // Free nodes form their own linked list.
             // ComponentList is the actual region of memory containing linked list nodes.
-            public Dictionary<Type, (int Start, int Count)> EventIndices = new(); // SCM
+            public Dictionary<Type, (int Start, int Count)> EventIndices; // SCM
             public bool SharedIndices; // SCM
             public int Free;
             public int Version;
 #if DEBUG
             public int DirectedDispatchDepth;
 #endif
-            public EventTableListEntry[] ComponentLists = new EventTableListEntry[InitialListSize];
-            public IComponent?[] Instances = new IComponent?[InitialListSize]; // SCM
-            public bool SharedLinks; // SCM
+            // SCM-start
+            public EventTableListEntry[] ComponentLists;
+            public IComponent?[] Instances;
+            public bool SharedLinks;
 
-            public EventTable()
+            public EventTable(int eventCapacity = 0)
             {
-                InitEventTableFreeList(ComponentLists, ComponentLists.Length, 0);
+                EventIndices = new(eventCapacity);
+                var size = Math.Max(InitialListSize, eventCapacity);
+                ComponentLists = new EventTableListEntry[size];
+                Instances = new IComponent?[size];
+                InitEventTableFreeList(ComponentLists, size, 0);
                 Free = 0;
             }
+            // SCM-end
         }
 
         internal struct EventTableListEntry

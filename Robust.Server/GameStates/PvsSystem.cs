@@ -5,13 +5,13 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using Microsoft.Extensions.ObjectPool;
 using Prometheus;
 using Robust.Server.Configuration;
 using Robust.Server.GameObjects;
 using Robust.Server.Player;
 using Robust.Server.Replays;
+using Robust.Server.Threading; // SCM
 using Robust.Shared;
 using Robust.Shared.Configuration;
 using Robust.Shared.GameObjects;
@@ -32,6 +32,10 @@ namespace Robust.Server.GameStates;
 [CVarDefs]
 internal static class PvsCVars
 {
+    public static readonly CVarDef<bool> CooperativeJobs = CVarDef.Create(
+        "net.pvs_cooperative_jobs", false, CVar.SERVERONLY,
+        "Let the server thread process unclaimed PVS work when net.pvs_async is enabled.");
+
     public static readonly CVarDef<int> FullStatesPerTick = CVarDef.Create(
         "net.pvs_full_states_per_tick", 12, CVar.ARCHIVE | CVar.SERVERONLY,
         "Maximum queued full state requests served per server tick. Values below 1 are treated as 1.");
@@ -101,11 +105,15 @@ internal sealed partial class PvsSystem : EntitySystem
     private readonly List<PvsSession> _toAck = new();
     internal readonly HashSet<ICommonSession> PendingAcks = new();
 
-    private PvsAckJob _ackJob;
-    private PvsChunkJob _chunkJob;
-    private PvsLeaveJob _leaveJob;
+    // SCM-start
     private PvsDeletionsJob _deletionJob;
-    private PvsSendJob _sendJob;
+    // Reuse the jobs across passes instead of boxing a struct for each dispatch.
+    private PvsAckJob _ackJob = default!;
+    private PvsChunkJob _chunkJob = default!;
+    private PvsLeaveJob _leaveJob = default!;
+    private PvsSendJob _sendJob = default!;
+    private SerializeJob _serializeJob = default!;
+    // SCM-end
     private GameTick _sendTick;
 
     private EntityQuery<EyeComponent> _eyeQuery;
@@ -115,15 +123,10 @@ internal sealed partial class PvsSystem : EntitySystem
     private uint _oldestAck;
     private GameTick _lastOldestAck = GameTick.Zero;
 
-    /// <summary>
-    /// List of recently deleted entities.
-    /// </summary>
-    private readonly List<NetEntity> _deletedEntities = new();
-
-    /// <summary>
-    /// The tick at which each entity was deleted.
-    /// </summary>
-    private readonly List<GameTick> _deletedTick = new();
+    // SCM-start
+    private readonly List<(NetEntity Entity, GameTick Tick, PvsIndex History, PvsIndex MapHistory)> _deletedEntities = new();
+    private GameTick _historyClearedThrough;
+    // SCM-end
 
     private readonly HashSet<EntityUid> _toDelete = new();
 
@@ -152,7 +155,7 @@ internal sealed partial class PvsSystem : EntitySystem
     /// The sessions that are currently being processed. Note that this is in general used by parallel & async tasks.
     /// Hence player disconnection processing is deferred and only run via <see cref="ProcessDisconnections"/>.
     /// </summary>
-    private PvsSession[] _sessions = default!;
+    private PvsSession[] _sessions = []; // SCM
 
     private bool _async;
 
@@ -166,6 +169,18 @@ internal sealed partial class PvsSystem : EntitySystem
             Buckets = Histogram.ExponentialBuckets(0.000_001, 1.5, 25)
         });
 
+    // SCM-start
+    // Bind each label on first use. Keep creating a separate timer for every observation.
+    private Histogram.Child? _cullHistoryHistogram;
+    private Histogram.Child? _ackHistogram;
+    private Histogram.Child? _getChunksHistogram;
+    private Histogram.Child? _updateChunksHistogram;
+    private Histogram.Child? _cleanDirtyHistogram;
+    private Histogram.Child? _leaveHistogram;
+    private Histogram.Child? _sendHistogram;
+    private Histogram.Child? _serializeHistogram;
+    // SCM-end
+
     public override void Initialize()
     {
         base.Initialize();
@@ -178,6 +193,7 @@ internal sealed partial class PvsSystem : EntitySystem
         _leaveJob = new PvsLeaveJob(this);
         _chunkJob = new PvsChunkJob(this);
         _ackJob = new PvsAckJob(this);
+        _serializeJob = new SerializeJob(this); // SCM
 
         _eyeQuery = GetEntityQuery<EyeComponent>();
         _metaQuery = GetEntityQuery<MetaDataComponent>();
@@ -200,6 +216,7 @@ internal sealed partial class PvsSystem : EntitySystem
         Subs.CVar(_configManager, CVars.NetPvsPriorityRange, OnPriorityRangeChanged, true);
         Subs.CVar(_configManager, CVars.NetForceAckThreshold, OnForceAckChanged, true);
         Subs.CVar(_configManager, CVars.NetPvsAsync, OnAsyncChanged, true);
+        Subs.CVar(_configManager, PvsCVars.CooperativeJobs, OnCooperativeJobsChanged, true); // SCM
         Subs.CVar(_configManager, CVars.NetPvsDetailRange, OnDetailRangeChanged, true); // DS14
         SubscribeLocalEvent<PvsDetailChangedEvent>(OnDetailChanged); // DS14
         Subs.CVar(_configManager, CVars.NetPvsCompressLevel, ResetParallelism, true);
@@ -245,7 +262,11 @@ internal sealed partial class PvsSystem : EntitySystem
     /// <summary>
     /// Send this tick's game state data to players.
     /// </summary>
-    internal void SendGameStates(ICommonSession[] players)
+    // SCM-start
+    internal void SendGameStates(ICommonSession[] players) => SendGameStates(players.AsSpan());
+
+    internal void SendGameStates(ReadOnlySpan<ICommonSession> players)
+    // SCM-end
     {
         _getStateHandlers ??= EntityManager.EventBusInternal.GetNetCompEventHandlers<ComponentGetState>();
 
@@ -254,6 +275,11 @@ internal sealed partial class PvsSystem : EntitySystem
             ProcessDisconnections();
 
         // SCM-start
+        if (_sendWorker == null)
+            PrepareSendWorker(players.Length != 0);
+        else if (!UseCooperativeJobs || players.Length == 0)
+            StopSendWorker();
+
         // Previous send, leave and deletion workers must finish before clearing session memory.
         if (_fullRequests.Count != 0)
         {
@@ -308,7 +334,24 @@ internal sealed partial class PvsSystem : EntitySystem
     private void OnAsyncChanged(bool value)
     {
         _async = value;
+        PrepareSendWorker(_sessions.Length != 0); // SCM
     }
+
+    // SCM-start
+    private void OnCooperativeJobsChanged(bool value)
+    {
+        _cooperativeJobs = value;
+        PrepareSendWorker(_sessions.Length != 0);
+    }
+
+    private void PrepareSendWorker(bool hasPlayers)
+    {
+        // Queue startup before the first send competes for the same pool as other tick jobs.
+        // Never join here. Mode changes can arrive while a previous send is still in flight.
+        if (hasPlayers && UseCooperativeJobs)
+            GetOrStartSendWorker();
+    }
+    // SCM-end
 
     private void OnClientRequestFull(ICommonSession session, GameTick tick, NetEntity? missingEntity)
     {
@@ -437,7 +480,7 @@ internal sealed partial class PvsSystem : EntitySystem
 
     private void CullDeletionHistory(GameTick oldestAck)
     {
-        using var _ = Histogram.WithLabels("Cull History").NewTimer();
+        using var _ = (_cullHistoryHistogram ??= Histogram.WithLabels("Cull History")).NewTimer(); // SCM
         CullDeletionHistoryUntil(oldestAck);
         _maps.CullDeletionHistory(oldestAck);
     }
@@ -551,20 +594,52 @@ internal sealed partial class PvsSystem : EntitySystem
         if (tick == GameTick.MaxValue)
         {
             _deletedEntities.Clear();
-            _deletedTick.Clear();
             return;
         }
 
         for (var i = _deletedEntities.Count - 1; i >= 0; i--)
         {
-            var delTick = _deletedTick[i];
+            var delTick = _deletedEntities[i].Tick; // SCM
             if (delTick > tick)
                 continue;
 
             _deletedEntities.RemoveSwap(i);
-            _deletedTick.RemoveSwap(i);
         }
     }
+
+    // SCM-start
+    private readonly ServerWorkGroup _stateWork = new();
+    private readonly ServerWorkGroup _chunkWork = new();
+    private readonly ServerWorkGroup _sendWork = new();
+    private readonly ServerWorkGroup _leaveWork = new();
+    private readonly ServerWorkGroup _deletionWork = new();
+    private PvsSendWorker? _sendWorker;
+    private bool _cooperativeJobs;
+    private bool UseCooperativeJobs => _async && _cooperativeJobs;
+    private int PvsHelpers => ServerWorkGroup.HelperCount(_parallelMgr);
+
+    private IParallelCompletion? StartPvsJob(ServerWorkGroup group, IParallelRobustJob job, int count)
+    {
+        if (!UseCooperativeJobs)
+            return _parallelMgr.ProcessTracked(job, count);
+
+        PvsSendWorker? sender = null;
+        if (group == _sendWork || group == _leaveWork)
+            sender = GetOrStartSendWorker();
+
+        group.Start(job, count, PvsHelpers, Log, sender);
+        return null;
+    }
+
+    private PvsSendWorker GetOrStartSendWorker() =>
+        _sendWorker ??= PvsSendWorker.QueueStart(_sendWork, _leaveWork, Log);
+
+    private void StopSendWorker()
+    {
+        _sendWorker?.Dispose();
+        _sendWorker = null;
+    }
+    // SCM-end
 
     private void BeforeSerializeStates()
     {
@@ -583,18 +658,28 @@ internal sealed partial class PvsSystem : EntitySystem
                 _rangeLimitedRoots.Add(meta.PvsData);
         }
 
-        var ackJob = ProcessQueuedAcks();
-
-        // Figure out what chunks players can see and cache some chunk data.
-        if (CullingEnabled)
+        // SCM-start
+        IParallelCompletion? ackJob = null;
+        try
         {
-            using (_tickProfiler.Group("PVS visible")) // SCM
-                GetVisibleChunks();
-            using (_tickProfiler.Group("PVS chunks")) // SCM
-                ProcessVisibleChunks();
+            ackJob = ProcessQueuedAcks();
+            if (CullingEnabled)
+            {
+                using (_tickProfiler.Group("PVS visible"))
+                    GetVisibleChunks();
+                using (_tickProfiler.Group("PVS chunks"))
+                    ProcessVisibleChunks();
+            }
         }
-
-        ackJob?.WaitOne();
+        finally
+        {
+            using var finish = _tickProfiler.Group("PVS complete acks");
+            ackJob?.WaitAndReturn();
+            _stateWork.Join();
+            // The final batch may never be followed by another acknowledgement.
+            _toAck.Clear();
+        }
+        // SCM-end
     }
 
     internal void ProcessDisconnections()
@@ -618,43 +703,82 @@ internal sealed partial class PvsSystem : EntitySystem
         _disconnected.Clear(); // SCM
     }
 
-    private WaitHandle? _sendTask;
+    private IParallelCompletion? _sendTask; // SCM
 
     private void WaitSendTask()
     {
-        _sendTask?.WaitOne();
+        // SCM-start
+        if (_sendTask == null && !_sendWork.Running)
+            return;
+
+        using var finish = _tickProfiler.Group("PVS complete sends");
+        _sendTask?.WaitAndReturn();
+        _sendWork.Join();
+        // SCM-end
         _sendTask = null;
     }
 
     private void WaitLeaveTask()
     {
-        _leaveTask?.WaitOne();
+        // SCM-start
+        if (_leaveTask == null && !_leaveWork.Running)
+            return;
+
+        using var finish = _tickProfiler.Group("PVS complete leave");
+        _leaveTask?.WaitAndReturn();
+        _leaveWork.Join();
+        // SCM-end
         _leaveTask = null;
     }
 
     private void WaitDeletionTask()
     {
-        _deletionTask?.WaitOne();
+        // SCM-start
+        if (_deletionTask == null && !_deletionWork.Running)
+            return;
+
+        using var finish = _tickProfiler.Group("PVS complete deletions");
+        _deletionTask?.WaitAndReturn();
+        _deletionWork.Join();
+        // SCM-end
         _deletionTask = null;
     }
 
-    internal void CacheSessionData(ICommonSession[] players)
+    // SCM-start
+    internal void CacheSessionData(ICommonSession[] players) => CacheSessionData(players.AsSpan());
+
+    private void CacheSessionData(ReadOnlySpan<ICommonSession> players)
     {
-        Array.Resize(ref _sessions, players.Length);
-        // SCM-start
+        if (_waitingForFull.Count == 0)
+        {
+            if (_sessions.Length != players.Length)
+                _sessions = new PvsSession[players.Length];
+
+            for (var i = 0; i < players.Length; i++)
+                _sessions[i] = GetOrNewPvsSession(players[i]);
+
+            return;
+        }
+
         // Clients waiting for recovery cannot apply deltas. Keep their history intact until their turn.
+        // Grow only when another eligible session needs a slot, so a stable backlog does not resize twice per tick.
         var count = 0;
         foreach (var player in players)
         {
             var session = GetOrNewPvsSession(player);
-            if (_waitingForFull.Count == 0 || !_waitingForFull.Contains(session))
-                _sessions[count++] = session;
+            if (_waitingForFull.Contains(session))
+                continue;
+
+            if (count == _sessions.Length)
+                Array.Resize(ref _sessions, players.Length);
+
+            _sessions[count++] = session;
         }
 
-        if (count != players.Length)
+        if (count != _sessions.Length)
             Array.Resize(ref _sessions, count);
-        // SCM-end
     }
+    // SCM-end
 
     private void AfterSerializeStates()
     {
