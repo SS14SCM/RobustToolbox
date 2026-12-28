@@ -143,8 +143,7 @@ public abstract partial class SharedPhysicsSystem
         bool LoneIsland,
         List<Entity<PhysicsComponent, TransformComponent>> Bodies,
         List<Contact> Contacts,
-        List<(Joint Original, Joint Joint)> Joints,
-        List<(Joint Joint, float Error)> BrokenJoints)
+        List<(Joint Original, Joint Joint)> Joints) // SCM
     {
         /// <summary>
         /// MapUid for the island.
@@ -171,7 +170,7 @@ public abstract partial class SharedPhysicsSystem
         public readonly List<Contact> Contacts = Contacts;
         public readonly List<(Joint Original, Joint Joint)> Joints = Joints;
         public bool PositionSolved = false;
-        public readonly List<(Joint Joint, float Error)> BrokenJoints = BrokenJoints;
+        public List<(Joint Joint, float Error)>? BrokenJoints; // SCM
     }
 
     // Caching for island generation.
@@ -343,9 +342,7 @@ public abstract partial class SharedPhysicsSystem
             true,
             _islandBodyPool.Get(),
             _islandContactPool.Get(),
-            _islandJointPool.Get(),
-            // TODO: pool these lists??
-            new List<(Joint Joint, float Error)>());
+            _islandJointPool.Get()); // SCM
 
         // SCM-start: count work in the existing passes, before the lone-body batch is added.
         var profile = _prof.IsEnabled && _netMan.IsServer;
@@ -551,8 +548,7 @@ public abstract partial class SharedPhysicsSystem
             }
             else
             {
-                // TODO: pool the joint/error lists?
-                var data = new IslandData(islandIndex++, false, bodies, contacts, joints, new List<(Joint Joint, float Error)>())
+                var data = new IslandData(islandIndex++, false, bodies, contacts, joints) // SCM
                 {
                     MapUid = mapUid.Value
                 };
@@ -639,7 +635,7 @@ public abstract partial class SharedPhysicsSystem
         }
 
         _islandJointPool.Return(island.Joints);
-        island.BrokenJoints.Clear();
+        island.BrokenJoints?.Clear(); // SCM
     }
 
     protected virtual void Cleanup(float frameTime)
@@ -921,7 +917,7 @@ public abstract partial class SharedPhysicsSystem
                 var error = joint.Validate(data.InvDt);
 
                 if (error > 0.0f)
-                    island.BrokenJoints.Add((island.Joints[j].Original, error));
+                    (island.BrokenJoints ??= new()).Add((island.Joints[j].Original, error)); // SCM
             }
 
             SolveVelocityConstraints(in island, options, velocityConstraints, linearVelocities, angularVelocities);
@@ -1173,14 +1169,19 @@ public abstract partial class SharedPhysicsSystem
         Vector2[] linearVelocities,
         float[] angularVelocities)
     {
-        foreach (var (joint, error) in island.BrokenJoints)
+        // SCM-start
+        if (island.BrokenJoints is { } brokenJoints)
         {
-            var ev = new JointBreakEvent(joint, MathF.Sqrt(error));
-            RaiseLocalEvent(joint.BodyAUid, ref ev);
-            RaiseLocalEvent(joint.BodyBUid, ref ev);
-            RaiseLocalEvent(ref ev);
-            joint.Dirty();
+            foreach (var (joint, error) in brokenJoints)
+            {
+                var ev = new JointBreakEvent(joint, MathF.Sqrt(error));
+                RaiseLocalEvent(joint.BodyAUid, ref ev);
+                RaiseLocalEvent(joint.BodyBUid, ref ev);
+                RaiseLocalEvent(ref ev);
+                joint.Dirty();
+            }
         }
+        // SCM-end
 
         var offset = island.Offset;
 
@@ -1200,7 +1201,7 @@ public abstract partial class SharedPhysicsSystem
 
             var linVelocity = linearVelocities[offset + i];
             // SCM-start
-            /* LuaCorp - Track the solver's velocity changes without changing simulation order.
+            /* SCM - Track the solver's velocity changes without changing simulation order.
                This code is licensed under AGPLv3. See AGPLv3.txt */
             var parent = xform.ParentUid;
             var linearChanged = false;

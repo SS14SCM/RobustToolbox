@@ -25,7 +25,7 @@ namespace Robust.UnitTesting.Server.GameStates;
 public sealed class PvsSystemTests : RobustIntegrationTest
 {
     // SCM-start
-    /* LuaCorp - Count actual fixture copies across recipients and consecutive PVS passes.
+    /* SCM - Count actual fixture copies across recipients and consecutive PVS passes.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     [Test]
     public async Task FixtureSnapshotsExpireAfterEachSerializationPass()
@@ -143,7 +143,7 @@ public sealed class PvsSystemTests : RobustIntegrationTest
         Assert.That(timing.LastRealTick, Is.GreaterThan(server.Timing.CurTick - 10));
     }
 
-    /* LuaCorp - PVS recovery - Verify bounded work, ordering, disconnects and reliable delivery.
+    /* SCM - PVS recovery - Verify bounded work, ordering, disconnects and reliable delivery.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     [Test]
     public async Task ConcurrentFullStateRequestsAreServedInOrder()

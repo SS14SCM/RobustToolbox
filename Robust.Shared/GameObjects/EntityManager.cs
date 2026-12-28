@@ -927,25 +927,20 @@ namespace Robust.Shared.GameObjects
         protected internal EntityUid AllocEntity(
             EntityPrototype? prototype,
             out MetaDataComponent metadata)
-            => AllocEntity(prototype, out metadata, 0); // SCM
-
-        // SCM-start
-        private EntityUid AllocEntity(EntityPrototype? prototype, out MetaDataComponent metadata, int eventCapacity)
         {
-            var entity = AllocEntity(out metadata, eventCapacity);
-            // SCM-end
+            var entity = AllocEntity(out metadata, prototype?.ID); // SCM
             metadata._entityPrototype = prototype;
             Dirty(entity, metadata, metadata);
             return entity;
         }
 
         /// <inheritdoc cref="AllocEntity(Robust.Shared.Prototypes.EntityPrototype?,out Robust.Shared.GameObjects.MetaDataComponent)"/>
-        internal EntityUid AllocEntity(EntityPrototype? prototype, int eventCapacity = 0) => AllocEntity(prototype, out _, eventCapacity); // SCM
+        internal EntityUid AllocEntity(EntityPrototype? prototype) => AllocEntity(prototype, out _);
 
         /// <summary>
         ///     Allocates an entity and stores it but does not load components or do initialization.
         /// </summary>
-        private EntityUid AllocEntity(out MetaDataComponent metadata, int eventCapacity = 0) // SCM
+        private EntityUid AllocEntity(out MetaDataComponent metadata, string? prototypeId = null) // SCM
         {
             ThreadCheck();
 
@@ -971,7 +966,7 @@ namespace Robust.Shared.GameObjects
 
             // we want this called before adding components
             EntityAdded?.Invoke((uid, metadata));
-            EventBusInternal.OnEntityAdded(uid, eventCapacity); // SCM
+            EventBusInternal.OnEntityAdded(uid, prototypeId); // SCM
 
             Entities.Add(uid);
             // add the required MetaDataComponent directly.
@@ -1102,7 +1097,7 @@ namespace Robust.Shared.GameObjects
             _entCompIndex[uid].TrimExcess();
             meta.NetComponents.TrimExcess();
 
-            EventBusInternal.TrimEventTable(uid);
+            EventBusInternal.TrimEventTable(uid, meta.EntityPrototype?.ID);
         }
         // SCM-end
 

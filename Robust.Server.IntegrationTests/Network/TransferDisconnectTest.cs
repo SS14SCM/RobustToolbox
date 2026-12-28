@@ -1,6 +1,6 @@
 /*
- * LuaCorp - This file is licensed under AGPLv3
- * Copyright (c) 2026 LuaCorp Contributors
+ * SCM - This file is licensed under AGPLv3
+ * Copyright (c) 2026 SCM Contributors
  * See AGPLv3.txt for details.
  */
 using System.Buffers;
@@ -254,6 +254,8 @@ public sealed class TransferDisconnectTest : RobustIntegrationTest
         sender.Dispose();
         Assert.That(sender.CanWrite, Is.False);
         await sender.DisposeAsync();
+        Assert.That(async () => await sender.WriteAsync(new byte[] { 44 }), Throws.TypeOf<ObjectDisposedException>());
+        Assert.That(() => sender.Flush(), Throws.TypeOf<ObjectDisposedException>());
         channel.Verify(c => c.SendMessage(It.IsAny<NetMessage>()), Times.Exactly(2));
 
         await server.WaitRunTicks(1);

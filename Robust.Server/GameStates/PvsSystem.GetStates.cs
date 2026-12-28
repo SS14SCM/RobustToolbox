@@ -127,7 +127,7 @@ internal sealed partial class PvsSystem
         stateEv.ExcludeReplays = false;
 
         // SCM-start
-        /* LuaCorp - Reuse FixtureSystem.OnGetState copies after visibility and recipient checks.
+        /* SCM - Reuse FixtureSystem.OnGetState copies after visibility and recipient checks.
            This code is licensed under AGPLv3. See AGPLv3.txt */
         // Fixtures always send the complete geometry, independent of the baseline.
         // Leave replays and initial snapshots out of the cache (potentially an entire map).
