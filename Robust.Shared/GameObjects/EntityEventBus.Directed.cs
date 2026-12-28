@@ -199,7 +199,7 @@ namespace Robust.Shared.GameObjects
         public void RaiseLocalEvent(EntityUid uid, object args, bool broadcast = false)
         {
             var type = args.GetType();
-            ref var unitRef = ref Unsafe.As<object, Unit>(ref args);
+            ref var unitRef = ref ExtractUnitRef(ref args, type);
 
             RaiseLocalEventCore(uid, ref unitRef, type, broadcast);
         }
@@ -215,10 +215,13 @@ namespace Robust.Shared.GameObjects
 
         public void RaiseLocalEvent(EntityUid uid, ref object args, bool broadcast = false)
         {
-            var type = args.GetType();
-            ref var unitRef = ref Unsafe.As<object, Unit>(ref args);
+            // Handlers could replace the caller's object with another type mid-dispatch, so raise on a copy.
+            var copy = args;
+            var type = copy.GetType();
+            ref var unitRef = ref ExtractUnitRef(ref copy, type);
 
             RaiseLocalEventCore(uid, ref unitRef, type, broadcast);
+            args = copy;
         }
 
         private void RaiseLocalEventCore(EntityUid uid, ref Unit unitRef, Type type, bool broadcast)
@@ -346,21 +349,13 @@ namespace Robust.Shared.GameObjects
         }
 
         // SCM-start
-        internal int GetEventCapacity(Robust.Shared.Prototypes.ComponentRegistry components)
+        public void OnEntityAdded(EntityUid e, string? prototypeId = null)
         {
-            var count = 0;
-            foreach (var name in components.Keys)
-            {
-                if (_comFac.TryGetRegistration(name, out var registration))
-                    count += _eventSubs[registration.Idx.Value].Count;
-            }
-
-            return count;
-        }
-
-        public void OnEntityAdded(EntityUid e, int eventCapacity = 0)
-        {
-            EntAddEntity(e, eventCapacity);
+            // A prototype is only a capacity hint. Map overrides and runtime components still build their own lists.
+            var capacity = prototypeId != null ? _linkCounts.GetValueOrDefault(prototypeId) : 0;
+            var indices = _spareIndices ?? new();
+            _spareIndices = null;
+            _entEventTables.Add(e, new EventTable(capacity, indices));
         }
         // SCM-end
 
@@ -436,12 +431,10 @@ namespace Robust.Shared.GameObjects
             _eventSubsInv.GetOrNew(eventType).Add(compType);
         }
 
-        private void EntAddEntity(EntityUid euid, int eventCapacity) // SCM
-        {
-            // odds are at least 1 component will subscribe to an event on the entity, so just
-            // preallocate the table now. Dispatch does not need to check this later.
-            _entEventTables.Add(euid, new EventTable(eventCapacity)); // SCM
-        }
+        // SCM-start
+        private readonly Dictionary<string, int> _linkCounts = new();
+        private Dictionary<Type, (int Start, int Count)>? _spareIndices;
+        // SCM-end
 
         private void EntRemoveEntity(EntityUid euid)
         {
@@ -508,7 +501,7 @@ namespace Robust.Shared.GameObjects
         }
 
         // SCM-start
-        internal void TrimEventTable(EntityUid euid)
+        internal void TrimEventTable(EntityUid euid, string? prototypeId)
         {
             if (!_entEventTables.TryGetValue(euid, out var table))
                 return;
@@ -516,7 +509,16 @@ namespace Robust.Shared.GameObjects
             if (!table.SharedIndices)
             {
                 if (_sharedEventIndices.TryGetValue(table.EventIndices, out var shared))
+                {
+                    // Reuse only the discarded private builder, never a published dictionary.
+                    var builder = table.EventIndices;
                     table.EventIndices = shared;
+                    if (_spareIndices == null && !ReferenceEquals(builder, shared))
+                    {
+                        builder.Clear();
+                        _spareIndices = builder;
+                    }
+                }
                 else
                 {
                     table.EventIndices.TrimExcess();
@@ -539,6 +541,9 @@ namespace Robust.Shared.GameObjects
             var used = capacity - freeCount;
             if (used == 0 || minFree < used)
                 return;
+
+            if (prototypeId != null)
+                _linkCounts[prototypeId] = used;
 
             if (freeCount > 0)
             {
@@ -879,6 +884,8 @@ namespace Robust.Shared.GameObjects
             _entEventTables.Clear();
             _sharedEventIndices.Clear(); // SCM
             _sharedLinks.Clear(); // SCM
+            _linkCounts.Clear(); // SCM
+            _spareIndices = null; // SCM
             _inverseEventSubscriptions.Clear();
             _compEventSubs = default!;
             _eventSubs = default!;
@@ -941,13 +948,14 @@ namespace Robust.Shared.GameObjects
             public IComponent?[] Instances;
             public bool SharedLinks;
 
-            public EventTable(int eventCapacity = 0)
+            public EventTable(int capacity, Dictionary<Type, (int Start, int Count)> indices)
             {
-                EventIndices = new(eventCapacity);
-                var size = Math.Max(InitialListSize, eventCapacity);
-                ComponentLists = new EventTableListEntry[size];
-                Instances = new IComponent?[size];
-                InitEventTableFreeList(ComponentLists, size, 0);
+                if (capacity == 0)
+                    capacity = InitialListSize;
+                EventIndices = indices;
+                ComponentLists = new EventTableListEntry[capacity];
+                Instances = new IComponent?[capacity];
+                InitEventTableFreeList(ComponentLists, ComponentLists.Length, 0);
                 Free = 0;
             }
             // SCM-end

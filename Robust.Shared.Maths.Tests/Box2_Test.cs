@@ -320,7 +320,7 @@ namespace Robust.Shared.Maths.Tests
         }
 
         // SCM-start
-        /* LuaCorp - Verify the exact bounds used when refitting spatial trees.
+        /* SCM - Verify the exact bounds used when refitting spatial trees.
            This code is licensed under AGPLv3. See AGPLv3.txt */
         [Test]
         public void UnionPreservesScalarBounds()

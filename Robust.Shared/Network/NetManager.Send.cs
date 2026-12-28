@@ -140,7 +140,7 @@ public sealed partial class NetManager
     }
 
     // SCM-start
-    /* LuaCorp - Transfer recovery - Stop a server upload when Lidgren already lost the peer.
+    /* SCM - Transfer recovery - Stop a server upload when Lidgren already lost the peer.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     internal static bool HandleLidgrenSendResult(bool isServer, NetMessage message, NetSendResult result)
     {
@@ -155,7 +155,7 @@ public sealed partial class NetManager
     // SCM-end
 
     // SCM-start
-    /* LuaCorp - Encryption queue stalls - Aggregate synchronous waits on the server thread.
+    /* SCM - Encryption queue stalls - Aggregate synchronous waits on the server thread.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     internal EncryptionQueueMonitor? EncryptionWaits { get; private set; }
 

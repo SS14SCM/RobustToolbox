@@ -280,10 +280,10 @@ namespace Robust.Shared
         public static readonly CVarDef<bool> NetPvsAsync =
             CVarDef.Create("net.pvs_async", true, CVar.ARCHIVE | CVar.SERVERONLY);
 
-        // DS14-start
+        // SCM-start
         public static readonly CVarDef<float> NetPvsDetailRange =
             CVarDef.Create("net.pvs_detail_range", 0f, CVar.ARCHIVE | CVar.SERVERONLY);
-        // DS14-end
+        // SCM-end
 
         /// <summary>
         /// Seconds an entity may stay out of a client's view before the server tells that client to delete its copy.
@@ -2133,6 +2133,14 @@ namespace Robust.Shared
         /// </summary>
         public static readonly CVarDef<int> ToolshedPrototypesAutocompleteLimit =
             CVarDef.Create("toolshed.prototype_autocomplete_limit", 256, CVar.SERVER | CVar.REPLICATED);
+
+        /// <summary>
+        ///     The max length (in characters) of a toolshed command or autocomplete request sent by a player.
+        ///     Longer input is rejected without being parsed. Does not apply to the server console or to commands
+        ///     invoked without a session. 0 or less disables the limit.
+        /// </summary>
+        public static readonly CVarDef<int> ToolshedMaxInputLength =
+            CVarDef.Create("toolshed.max_input_length", 4096, CVar.SERVER);
 
         /*
          * Localization

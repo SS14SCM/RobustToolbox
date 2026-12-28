@@ -17,7 +17,7 @@ namespace Robust.Server.IntegrationTests.GameObjects
     internal sealed class ServerEntityNetworkManagerTest
     {
         // SCM-start
-        /* LuaCorp - Session readiness regression tests - Reject premature and stale entity messages.
+        /* SCM - Session readiness regression tests - Reject premature and stale entity messages.
         This code is licensed under AGPLv3. See AGPLv3.txt */
         [TestCase(false, 0u)]
         [TestCase(false, 1u)]

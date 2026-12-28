@@ -516,15 +516,9 @@ public sealed partial class EntityDeserializer :
                 ? null
                 : _proto.Index<EntityPrototype>(protoId);
 
-            // SCM-start: Hint only. Map overrides and runtime components still use normal growth.
-            var eventCapacity = proto != null && ents.Count > 1
-                ? EntMan.EventBusInternal.GetEventCapacity(proto.Components)
-                : 0;
-
             foreach (var ent in ents)
             {
-                var entity = EntMan.AllocEntity(proto, ent.MissingComponents == null ? eventCapacity : 0);
-                // SCM-end
+                var entity = EntMan.AllocEntity(proto);
                 Result.Entities.Add(entity);
                 UidMap.Add(ent.YamlId, entity);
                 Entities.Add(entity, ent);

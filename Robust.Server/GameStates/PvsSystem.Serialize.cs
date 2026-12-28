@@ -18,7 +18,7 @@ namespace Robust.Server.GameStates;
 internal sealed partial class PvsSystem
 {
     // SCM-start
-    /* LuaCorp - Share read-only fixture snapshots within one parallel serialization pass.
+    /* SCM - Share read-only fixture snapshots within one parallel serialization pass.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     private readonly ConcurrentDictionary<FixturesComponent, IComponentState> _fixtureSnapshots = new();
     private bool _cacheFixtures;

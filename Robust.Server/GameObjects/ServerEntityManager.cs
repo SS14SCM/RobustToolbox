@@ -264,7 +264,7 @@ namespace Robust.Server.GameObjects
             }
 
             // SCM-start
-            /* LuaCorp - Session readiness - Reject entity messages before session initialization.
+            /* SCM - Session readiness - Reject entity messages before session initialization.
             This code is licensed under AGPLv3. See AGPLv3.txt */
             if (!_playerManager.TryGetSessionByChannel(message.MsgChannel, out var player) ||
                 !ReferenceEquals(player.Channel, message.MsgChannel) ||

@@ -41,7 +41,7 @@ internal sealed class Fixtures_Test
     }
 
     // SCM-start
-    /* LuaCorp - Check refitting of a shared parent and requeuing of unchanged bounds.
+    /* SCM - Check refitting of a shared parent and requeuing of unchanged bounds.
        This code is licensed under AGPLv3. See AGPLv3.txt */
     [Test]
     public void UpdateEntityTreeRequeuesAndMovesExistingProxy()
