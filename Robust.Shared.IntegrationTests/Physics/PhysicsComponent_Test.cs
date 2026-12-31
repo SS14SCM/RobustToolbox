@@ -36,7 +36,7 @@ namespace Robust.UnitTesting.Shared.Physics
             await server.WaitPost(() =>
             {
                 server.System<SharedMapSystem>().CreateMap(out var map);
-                uid = em.SpawnEntity(null, new MapCoordinates(Vector2.Zero, map));
+                uid = em.Spawn(null, new MapCoordinates(Vector2.Zero, map)); // SCM
                 body = em.AddComponent<PhysicsComponent>(uid);
                 var shape = new PolygonShape();
                 shape.SetAsBox(0.5f, 0.5f);
@@ -130,7 +130,7 @@ namespace Robust.UnitTesting.Shared.Physics
                 var physics = entities.System<SharedPhysicsSystem>();
                 for (var i = 0; i < 128; i++)
                 {
-                    var uid = entities.SpawnEntity(null, new MapCoordinates(new Vector2(0, i * 3), map));
+                    var uid = entities.Spawn(null, new MapCoordinates(new Vector2(0, i * 3), map)); // SCM
                     var body = entities.AddComponent<PhysicsComponent>(uid);
                     var shape = new PolygonShape();
                     shape.SetAsBox(0.5f, 0.5f);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using JetBrains.Annotations;
 using Robust.Shared.GameObjects;
+using Robust.Shared.IoC; // SCM
 using Robust.Shared.Log;
 using Robust.Shared.Serialization;
 using Robust.Shared.Serialization.Manager.Attributes;
@@ -71,7 +72,7 @@ namespace Robust.Shared.Containers
             #if DEBUG
             // TODO make this a proper debug assert when gun code no longer fudges client-side spawn prediction.
             if (entMan.IsClientSide(toInsert) && !entMan.IsClientSide(Owner) && Manager.NetSyncEnabled && !entMan.HasComponent<PredictedSpawnComponent>(toInsert))
-                Logger.Warning("Inserting a client-side entity into a networked container slot. This will block the container slot and may cause issues.");
+                IoCManager.Resolve<ILogManager>().RootSawmill.Warning("Inserting a client-side entity into a networked container slot. This will block the container slot and may cause issues."); // SCM
             #endif
             ContainedEntity = toInsert;
         }

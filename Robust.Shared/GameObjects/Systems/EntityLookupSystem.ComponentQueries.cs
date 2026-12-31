@@ -69,15 +69,19 @@ public sealed partial class EntityLookupSystem
     /// </summary>
     private bool IsIntersecting<TShape>(MapId mapId, EntityUid uid, TransformComponent xform, TShape shape, Transform shapeTransform, Box2 worldAABB, LookupFlags flags) where TShape : IPhysShape
     {
-        var (entPos, entRot) = _transform.GetWorldPositionRotation(xform);
+        // SCM-start
+        // Reject other maps before walking the transform hierarchy.
+        if (xform.MapID != mapId)
+            return false;
 
-        if (xform.MapID != mapId ||
-            !worldAABB.Contains(entPos) ||
+        var (entPos, entRot) = _transform.GetWorldPositionRotation(xform);
+        if (!worldAABB.Contains(entPos) ||
             ((flags & LookupFlags.Contained) == 0x0 &&
              _container.IsEntityOrParentInContainer(uid, _metaQuery.GetComponent(uid), xform)))
         {
             return false;
         }
+        // SCM-end
 
         if (_fixturesQuery.TryGetComponent(uid, out var fixtures))
         {

@@ -34,6 +34,7 @@ namespace Robust.UnitTesting.Shared.Prototypes
             manager.RegisterKind(typeof(EntityPrototype), typeof(EntityCategoryPrototype));
             manager.LoadString(DOCUMENT);
             manager.ResolveResults();
+            IoCManager.Resolve<IComponentFactory>().GenerateNetIds(); // SCM
         }
 
         [Test]
@@ -62,6 +63,18 @@ namespace Robust.UnitTesting.Shared.Prototypes
             var componentData = prototype.Components["PointLight"].Component as SharedPointLightComponent;
 
             Assert.That(componentData!.NetSyncEnabled, Is.EqualTo(false));
+
+            // SCM-start
+            var factory = IoCManager.Resolve<IComponentFactory>();
+            Assert.That(prototype.GetLoadPlan(factory).AdditionalNetComponentCount, Is.Zero);
+
+            // Include both built-ins and an independent light with syncing enabled.
+            var synced = new EntityPrototype();
+            var light = factory.GetComponent(prototype.Components["PointLight"]);
+            light.NetSyncEnabled = true;
+            synced.Components.Add("PointLight", new EntityPrototype.ComponentRegistryEntry(light));
+            Assert.That(synced.GetLoadPlan(factory).AdditionalNetComponentCount, Is.EqualTo(1));
+            // SCM-end
         }
 
         [Test]

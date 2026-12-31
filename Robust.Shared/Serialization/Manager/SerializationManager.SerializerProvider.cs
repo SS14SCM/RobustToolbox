@@ -543,6 +543,7 @@ public sealed partial class SerializationManager
             var typeArguments = type.GetGenericArguments();
             foreach (var @interface in type.GetInterfaces())
             {
+                if (!@interface.IsGenericType) continue; // SCM
                 foreach (var typeInterface in _typeInterfaces)
                 {
                     if (!@interface.GetGenericTypeDefinition().HasSameMetadataDefinitionAs(typeInterface))

@@ -29,6 +29,7 @@ internal sealed class EntitySpawnPlan
     public readonly ISerializationGenerated?[] Generated;
 
     public readonly bool[] NoNetSync;
+    public readonly int AdditionalNetComponentCount; // SCM
 
     /// <summary>
     /// The archetype changes when spawning this prototype on a new entity.
@@ -55,6 +56,12 @@ internal sealed class EntitySpawnPlan
             if (entry.Component is ISerializationGenerated generated && entry.Component.GetType() == Registrations[i].Type)
                 Generated[i] = generated;
             NoNetSync[i] = !entry.Component.NetSyncEnabled;
+            // SCM-start
+            // AllocEntity has already added Transform and MetaData, even if the plan omits them.
+            if (Registrations[i].NetID != null && !NoNetSync[i] &&
+                entry.Component is not (TransformComponent or MetaDataComponent))
+                AdditionalNetComponentCount++;
+            // SCM-end
             i++;
         }
     }

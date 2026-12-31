@@ -276,7 +276,7 @@ namespace Robust.Shared.Player
         /// </summary>
         public Filter FromEntities(params EntityUid[] entities)
         {
-            return EntitySystem.TryGet(out SharedFilterSystem? filterSystem)
+            return IoCManager.Resolve<IEntitySystemManager>().TryGetEntitySystem(out SharedFilterSystem? filterSystem) // SCM
                 ? filterSystem.FromEntities(this, entities)
                 : this;
         }

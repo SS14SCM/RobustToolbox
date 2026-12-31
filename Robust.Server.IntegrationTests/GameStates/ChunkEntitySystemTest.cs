@@ -81,7 +81,7 @@ public sealed partial class ChunkEntitySystemTest
         var entMan = sim.Resolve<IEntityManager>();
         var chunks = entMan.System<ChunkEntitySystem>();
 
-        chunks.GetOrCreateChunk(root, Vector2i.Zero);
+        var first = chunks.GetOrCreateChunk(root, Vector2i.Zero); // SCM
 
         // There can only be one payload entity per root/chunk pair.
         var second = entMan.Spawn();
@@ -91,7 +91,16 @@ public sealed partial class ChunkEntitySystemTest
             Chunk = Vector2i.Zero,
         };
 
+        // SCM-start
+#if DEBUG
         Assert.Throws<DebugAssertException>(() => entMan.AddComponent(second, comp));
+#else
+        // The debug assertion is compiled out, so the PVS guard rejects the duplicate.
+        Assert.Throws<InvalidOperationException>(() => entMan.AddComponent(second, comp));
+#endif
+        var pvsChunks = GetPvsChunks(entMan.System<PvsSystem>());
+        Assert.That(pvsChunks[new PvsChunkLocation(root, Vector2i.Zero)].AttachedChunkEntity, Is.EqualTo(first.Owner));
+        // SCM-end
     }
 
     /// <summary>

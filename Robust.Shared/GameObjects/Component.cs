@@ -52,7 +52,21 @@ namespace Robust.Shared.GameObjects
         /// <inheritdoc />
         [ViewVariables]
         [Obsolete("Update your API to allow accessing Owner through other means")]
-        public EntityUid Owner { get; set; } = EntityUid.Invalid;
+        // SCM-start
+        public EntityUid Owner
+        {
+            get => OwnerUid;
+            set => OwnerUid = value;
+        }
+
+        internal EntityUid OwnerUid { get; set; } = EntityUid.Invalid;
+
+        EntityUid IComponent.OwnerUid
+        {
+            get => OwnerUid;
+            set => OwnerUid = value;
+        }
+        // SCM-end
 
         [ViewVariables]
         public ComponentLifeStage LifeStage { get; internal set; } = ComponentLifeStage.PreAdd;

@@ -17,6 +17,7 @@ namespace Robust.Shared.Serialization.Manager.Definition
     {
 #pragma warning disable CS0618
         internal ImmutableArray<DataFieldDefinition> BaseFieldDefinitions { get; init; }
+        internal Queue<DataFieldDefinition> CreateFieldQueue() => new(BaseFieldDefinitions); // SCM
         internal bool IsRecord { get; init; }
         internal abstract PopulateDelegateSignature<object> PopulateObj { get; init; }
         internal abstract ISerializationManager.InstantiationDelegate<object> InstantiateObj { get; init; }
@@ -28,6 +29,11 @@ namespace Robust.Shared.Serialization.Manager.Definition
     internal sealed class DataDefinition<T> : DataDefinition where T : ISerializationGenerated<T>
     {
 #pragma warning disable CS0618
+        // SCM-start
+        // Generated readers must bypass the manager's public dispatch to avoid recursion.
+        internal static readonly ISerializationManager.InstantiationDelegate<T> CreateInstance = T.StaticInstantiate;
+        internal static readonly PopulateDelegateSignature<T> PopulateInstance = T.Read;
+        // SCM-end
         internal readonly PopulateDelegateSignature<T> Populate;
         internal readonly SerializeDelegateSignature<T> Serialize;
         internal readonly CopyDelegateSignature<T> CopyTo;
@@ -48,7 +54,7 @@ namespace Robust.Shared.Serialization.Manager.Definition
             BaseFieldDefinitions = T.GetFieldDefinitions(default);
             Duplicates = T.GetDuplicates();
             PopulateObj = T.ReadObj;
-            Populate = T.Read;
+            Populate = PopulateInstance; // SCM
             Serialize = T.Write;
             CopyTo = T.CopyObj;
             AreEqual = T.AreEqual;

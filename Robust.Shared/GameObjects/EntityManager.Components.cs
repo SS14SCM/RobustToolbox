@@ -164,7 +164,12 @@ namespace Robust.Shared.GameObjects
         }
 
         [Obsolete("Use InitializeEntity")]
+        // SCM-start
         public void InitializeComponents(EntityUid uid, MetaDataComponent? metadata = null)
+            => InitializeComponentsCore(uid, metadata);
+
+        internal void InitializeComponentsCore(EntityUid uid, MetaDataComponent? metadata)
+        // SCM-end
         {
             DebugTools.AssertOwner(uid, metadata);
             metadata ??= MetaQuery.GetComponent(uid);
@@ -204,7 +209,12 @@ namespace Robust.Shared.GameObjects
         }
 
         [Obsolete("Use StartEntity")]
+        // SCM-start
         public void StartComponents(EntityUid uid)
+            => StartComponentsCore(uid);
+
+        internal void StartComponentsCore(EntityUid uid)
+        // SCM-end
         {
             // Startup() can modify _components
             // This code can only handle additions to the list. Is there a better way? Probably not.
@@ -354,16 +364,16 @@ namespace Robust.Shared.GameObjects
             if (component == null)
                 throw new ArgumentNullException(nameof(component));
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            if (component.Owner == default)
+            // SCM-start
+            if (component.OwnerUid == default)
             {
-                component.Owner = uid;
+                component.OwnerUid = uid;
             }
-            else if (component.Owner != uid)
+            else if (component.OwnerUid != uid)
             {
                 throw new InvalidOperationException("Component is not owned by entity.");
             }
-#pragma warning restore CS0618 // Type or member is obsolete
+            // SCM-end
 
             AddComponentInternal(uid, component, overwrite, false, metadata);
         }
@@ -378,9 +388,7 @@ namespace Robust.Shared.GameObjects
             MetaDataComponent metadata,
             int archetype = NoArchetype)
         {
-#pragma warning disable CS0618 // Type or member is obsolete
-            DebugTools.Assert(component.Owner == uid);
-#pragma warning restore CS0618 // Type or member is obsolete
+            DebugTools.AssertOwner(uid, component); // SCM
             AddComponentInternal(uid, component, reg, false, false, metadata, archetype);
         }
 
@@ -394,8 +402,8 @@ namespace Robust.Shared.GameObjects
             if (!MetaQuery.Resolve(uid, ref metadata, false))
                 throw new ArgumentException($"Entity {uid} is not valid.", nameof(uid));
 
-            DebugTools.Assert(component.Owner == default);
-            component.Owner = uid;
+            DebugTools.Assert(component.OwnerUid == default); // SCM
+            component.OwnerUid = uid; // SCM
 
             AddComponentInternal(uid, component, compReg, overwrite, skipInit: false, metadata);
         }
@@ -700,9 +708,7 @@ namespace Robust.Shared.GameObjects
             if (component == null)
                 throw new ArgumentNullException(nameof(component));
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            if (component.Owner != uid)
-#pragma warning restore CS0618 // Type or member is obsolete
+            if (component.OwnerUid != uid) // SCM
                 throw new InvalidOperationException("Component is not owned by entity.");
 
             if (component.Deleted)
@@ -745,7 +751,7 @@ namespace Robust.Shared.GameObjects
             }
             catch (Exception e)
             {
-                _sawmill.Error($"Caught exception while queuing deferred component removal. Entity={ToPrettyString(component.Owner)}, type={component.GetType()}");
+                _sawmill.Error($"Caught exception while queuing deferred component removal. Entity={ToPrettyString(uid)}, type={component.GetType()}"); // SCM
                 _runtimeLog.LogException(e, nameof(RemoveComponentDeferred));
             }
 #endif
@@ -804,7 +810,7 @@ namespace Robust.Shared.GameObjects
             }
             catch (Exception e)
             {
-                _sawmill.Error($"Caught exception during immediate component removal. Entity={ToPrettyString(component.Owner)}, type={component.GetType()}");
+                _sawmill.Error($"Caught exception during immediate component removal. Entity={ToPrettyString(uid)}, type={component.GetType()}"); // SCM
                 _runtimeLog.LogException(e, nameof(RemoveComponentImmediate));
             }
 #endif
@@ -818,7 +824,7 @@ namespace Robust.Shared.GameObjects
             {
                 if (component.Deleted)
                     continue;
-                var uid = component.Owner;
+                var uid = component.OwnerUid; // SCM
                 var idx = _componentFactory.GetIndex(component.GetType());
                 var meta = MetaQuery.GetComponent(uid);
 
@@ -841,7 +847,7 @@ namespace Robust.Shared.GameObjects
             }
             catch (Exception e)
             {
-                _sawmill.Error($"Caught exception  while processing deferred component removal. Entity={ToPrettyString(component.Owner)}, type={component.GetType()}");
+                _sawmill.Error($"Caught exception  while processing deferred component removal. Entity={ToPrettyString(uid)}, type={component.GetType()}"); // SCM
                 _runtimeLog.LogException(e, nameof(CullRemovedComponents));
             }
 #endif
@@ -1337,7 +1343,7 @@ namespace Robust.Shared.GameObjects
             var component = (T)ComponentFactory.GetComponent(compReg);
 
             _serManager.CopyTo(sourceComponent, ref component, notNullableOverride: true);
-            component.Owner = target;
+            component.OwnerUid = target; // SCM
 
             AddComponentInternal(target, component, compReg, true, false, meta);
             return component;
@@ -1997,7 +2003,7 @@ namespace Robust.Shared.GameObjects
         {
             DebugTools.Assert(component.NetSyncEnabled, $"Attempting to get component state for an un-synced component: {component.GetType()}");
             var getState = new ComponentGetState(session, fromTick);
-            eventBus.RaiseComponentEvent(component.Owner, component, ref getState);
+            eventBus.RaiseComponentEvent(component.OwnerUid, component, ref getState); // SCM
 
             return getState.State;
         }
@@ -2008,7 +2014,7 @@ namespace Robust.Shared.GameObjects
         public bool CanGetComponentState(IComponent component, ICommonSession player)
         {
             var attempt = new ComponentGetStateAttemptEvent(player);
-            EventBusInternal.RaiseComponentEvent(component.Owner, component, ref attempt);
+            EventBusInternal.RaiseComponentEvent(component.OwnerUid, component, ref attempt); // SCM
             return !attempt.Cancelled;
         }
 

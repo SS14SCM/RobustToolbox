@@ -67,6 +67,28 @@ internal sealed class Broadphase_Test
 
         // Make sure it's actually marked as touching and not just "well it's in range right".
         Assert.That(staticBody.Contacts.First!.Value.IsTouching, Is.EqualTo(true));
+
+        // SCM-start
+        var contact = staticBody.Contacts.First!.Value;
+        physicsSystem.SetAwake((dynamicEnt, dynamicBody), false);
+        physicsSystem.CollideContacts();
+        Assert.That(dynamicBody.Awake, Is.False);
+        Assert.That(staticBody.Contacts.First!.Value, Is.SameAs(contact));
+        Assert.That(contact.IsTouching, Is.True);
+
+        var fixture = entManager.GetComponent<FixturesComponent>(dynamicEnt).Fixtures["fix1"];
+        physicsSystem.SetHard(dynamicEnt, fixture, false);
+        physicsSystem.CollideContacts();
+        Assert.That(contact.IsTouching, Is.True);
+        Assert.That(contact.Manifold.PointCount, Is.Zero);
+
+        physicsSystem.SetAwake((dynamicEnt, dynamicBody), false);
+        physicsSystem.SetCollisionMask(dynamicEnt, "fix1", fixture, 0);
+        Assert.That(dynamicBody.Awake, Is.False);
+        physicsSystem.CollideContacts();
+        Assert.That(staticBody.ContactCount, Is.Zero);
+        Assert.That(dynamicBody.ContactCount, Is.Zero);
+        // SCM-end
     }
 
     /// <summary>

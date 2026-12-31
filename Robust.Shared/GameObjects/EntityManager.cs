@@ -1060,9 +1060,7 @@ namespace Robust.Shared.GameObjects
 
             DebugTools.AssertOwner(entity, meta);
             meta ??= GetComponent<MetaDataComponent>(entity);
-#pragma warning disable CS0618 // Type or member is obsolete
-            InitializeComponents(entity, meta);
-#pragma warning restore CS0618 // Type or member is obsolete
+            InitializeComponentsCore(entity, meta); // SCM
             EntityInitialized?.Invoke((entity, meta));
         }
 
@@ -1076,9 +1074,7 @@ namespace Robust.Shared.GameObjects
             DebugTools.Assert(TransformQuery.GetComponent(entity).ParentUid is not { Valid: true } parent
                               || MetaQuery.GetComponent(parent).EntityLifeStage >= EntityLifeStage.Initialized);
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            StartComponents(entity);
-#pragma warning restore CS0618 // Type or member is obsolete
+            StartComponentsCore(entity); // SCM
             TrimNetComponents(entity); // SCM
         }
 

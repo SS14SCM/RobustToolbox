@@ -37,7 +37,7 @@ internal sealed partial class PvsSystem
         var mask = session.VisMask;
 
         // Send the map.
-        if (!AddEntity(session, chunk.Map, fromTick))
+        if (IsDeferredMap(chunk.Map.Owner) || !AddEntity(session, chunk.Map, fromTick)) // SCM
             return;
 
         // Send the grid
@@ -85,6 +85,11 @@ internal sealed partial class PvsSystem
         if (IsHeldBackAfterEviction(ref data, fromTick))
             return;
 
+        // SCM-start
+        if (meta.LifeStage < EntityLifeStage.Initialized)
+            return;
+        // SCM-end
+
         if (meta.LifeStage >= EntityLifeStage.Terminating)
         {
             Log.Error($"Attempted to send deleted entity: {ToPrettyString(ent.Uid)}, Meta lifestage: {ent.Meta.EntityLifeStage}, PVS lifestage: {meta.LifeStage}.\n{Environment.StackTrace}");
@@ -131,6 +136,10 @@ internal sealed partial class PvsSystem
     private bool AddEntity(PvsSession session, Entity<MetaDataComponent> entity, GameTick fromTick)
     {
         DebugTools.Assert(fromTick < _gameTiming.CurTick);
+        // SCM-start
+        if (entity.Comp.EntityLifeStage < EntityLifeStage.Initialized)
+            return false;
+        // SCM-end
         ref var data = ref session.DataMemory.GetRef(entity.Comp.PvsData.Index);
 
         if (data.LastSeen == _gameTiming.CurTick)

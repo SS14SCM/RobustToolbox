@@ -5,6 +5,7 @@ using Robust.Shared.EntitySerialization;
 using Robust.Shared.EntitySerialization.Systems;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
+using Robust.Shared.Map.Components; // SCM
 using Robust.Shared.Maths;
 using Robust.Shared.Utility;
 using static Robust.UnitTesting.Shared.EntitySerialization.EntitySaveTestComponent;
@@ -26,6 +27,135 @@ internal sealed partial class MapMergeTest : RobustIntegrationTest
 - type: testTileDef
   id: {TestTileDefId}
     ";
+
+    // SCM-start
+    [Test]
+    public async Task StagedGridLoadPreservesReferencesAndRollsBackOnCancellation()
+    {
+        var server = StartServer(new() { Pool = false, ExtraPrototypes = TestPrototypes });
+        await server.WaitIdleAsync();
+        const int maxSteps = 64;
+        var entities = server.EntMan;
+        var maps = server.System<SharedMapSystem>();
+        var loader = server.System<MapLoaderSystem>();
+        SerializationTestHelper.LoadTileDefs(server.ProtoMan, server.ResolveDependency<ITileDefinitionManager>(), "space");
+        var tile = new Tile(server.ProtoMan.Index<TileDef>(TestTileDefId).TileId);
+        var path = new ResPath("staged-grid.yml");
+
+        void CheckGrid(MapId mapId, Entity<MapGridComponent> grid)
+        {
+            var parent = Find("parent", entities);
+            var child = Find("child", entities);
+            Assert.That(maps.GetTileRef(grid, Vector2i.Zero).Tile, Is.EqualTo(tile));
+            Assert.That(parent.Comp1.ParentUid, Is.EqualTo(grid.Owner));
+            Assert.That(child.Comp1.ParentUid, Is.EqualTo(parent.Owner));
+            Assert.That(parent.Comp2.Entity, Is.EqualTo(child.Owner));
+            Assert.That(child.Comp2.Entity, Is.EqualTo(parent.Owner));
+            var uids = new[] { grid.Owner, parent.Owner, child.Owner };
+            foreach (var uid in uids)
+            {
+                var meta = entities.GetComponent<MetaDataComponent>(uid);
+                Assert.That(entities.GetComponent<TransformComponent>(uid).MapID, Is.EqualTo(mapId));
+                Assert.That(meta.EntityPaused);
+                Assert.That(meta.EntityLifeStage, Is.EqualTo(EntityLifeStage.Initialized));
+            }
+
+            maps.InitializeMap(mapId);
+            foreach (var uid in uids)
+            {
+                var meta = entities.GetComponent<MetaDataComponent>(uid);
+                Assert.That(meta.EntityPaused, Is.False);
+                Assert.That(meta.EntityLifeStage, Is.EqualTo(EntityLifeStage.MapInitialized));
+            }
+        }
+
+        MapLoaderSystem.StagedGridLoad Begin(MapId mapId)
+        {
+            Assert.That(loader.TryReadFile(path, out var data));
+            Assert.That(loader.TryPrepareGrid(data!, path.ToString(), out var prepared));
+            return loader.BeginStagedGrid(prepared!, mapId);
+        }
+
+        MapId target = default;
+        MapLoaderSystem.StagedGridLoad staged = null!;
+        await server.WaitAssertion(() =>
+        {
+            maps.CreateMap(out var source, runMapInit: false);
+            var grid = maps.CreateGridEntity(source);
+            maps.SetTile(grid, Vector2i.Zero, tile);
+            var parent = Get(entities.SpawnAttachedTo(null, new EntityCoordinates(grid.Owner, 0.5f, 0.5f)), entities);
+            var child = Get(entities.SpawnAttachedTo(null, new EntityCoordinates(parent.Owner, 0, 0)), entities);
+            parent.Comp2.Id = "parent";
+            child.Comp2.Id = "child";
+            parent.Comp2.Entity = child.Owner;
+            child.Comp2.Entity = parent.Owner;
+            Assert.That(loader.TrySaveGrid(grid.Owner, path));
+            maps.DeleteMap(source);
+
+            maps.CreateMap(out var normal, runMapInit: false);
+            Assert.That(loader.TryLoadGrid(normal, path, out var loaded));
+            CheckGrid(normal, loaded!.Value);
+            maps.DeleteMap(normal);
+
+            // Abort after allocating an orphan, then again with a partially started hierarchy.
+            var map = maps.CreateMap(out target, runMapInit: false);
+            var before = entities.GetEntities().ToArray();
+            using (var pending = Begin(target))
+            {
+                Assert.That(pending.Step(TimeSpan.Zero), Is.False);
+                Assert.That(entities.EntityCount, Is.GreaterThan(before.Length));
+            }
+            Assert.That(entities.GetEntities(), Is.EquivalentTo(before));
+            using (var pending = Begin(target))
+            {
+                var started = false;
+                for (var i = 0; i < maxSteps && !started; i++)
+                {
+                    Assert.That(pending.Step(TimeSpan.Zero), Is.False);
+                    started = entities.AllEntities<EntitySaveTestComponent>().Any(e =>
+                        entities.GetComponent<MetaDataComponent>(e.Owner).EntityLifeStage == EntityLifeStage.Initialized);
+                }
+                Assert.That(started, "The staged grid did not start its first child.");
+            }
+            Assert.That(entities.GetEntities(), Is.EquivalentTo(before));
+            Assert.That(entities.GetComponent<TransformComponent>(map).ChildCount, Is.Zero);
+            staged = Begin(target);
+        });
+
+        Entity<MapGridComponent>? result = null;
+        try
+        {
+            for (var i = 0; i < maxSteps; i++)
+            {
+                var done = false;
+                await server.WaitAssertion(() =>
+                {
+                    done = staged.Step(TimeSpan.Zero);
+                    Assert.That(maps.IsPaused(target));
+                    Assert.That(entities.EntityQuery<EntitySaveTestComponent>(), Is.Empty);
+                });
+                if (done)
+                {
+                    result = staged.Grid;
+                    break;
+                }
+                await server.WaitRunTicks(1);
+            }
+            Assert.That(result, Is.Not.Null);
+        }
+        finally
+        {
+            await server.WaitPost(staged.Dispose);
+        }
+
+        await server.WaitAssertion(() =>
+        {
+            CheckGrid(target, result!.Value);
+            maps.DeleteMap(target);
+            Assert.That(entities.Count<EntitySaveTestComponent>(), Is.Zero);
+        });
+    }
+    // SCM-end
 
     [Test]
     public async Task TestMapMerge()

@@ -328,7 +328,7 @@ namespace Robust.Shared.GameObjects
             get
             {
                 var valid = _parent.IsValid();
-                return new EntityCoordinates(valid ? _parent : Owner, valid ? LocalPosition : Vector2.Zero);
+                return new EntityCoordinates(valid ? _parent : OwnerUid, valid ? LocalPosition : Vector2.Zero); // SCM
             }
             [Obsolete("Use SharedTransformSystem.SetCoordinates() instead")]
             set => _entMan.EntitySysManager.GetEntitySystem<SharedTransformSystem>().SetCoordinates(Owner, this, value);
@@ -388,7 +388,7 @@ namespace Robust.Shared.GameObjects
         internal bool VVAnchored
         {
             get => Anchored;
-            set => _entMan.System<SharedTransformSystem>().TryAnchor((Owner, this, null), value);
+            set => _entMan.System<SharedTransformSystem>().TryAnchor((OwnerUid, this, null), value); // SCM
         }
 
         public TransformChildrenEnumerator ChildEnumerator => new(_children.GetEnumerator());

@@ -191,7 +191,13 @@ public sealed partial class EntityDeserializer :
 
         // Load the prototype data onto entities, e.g. transform parents, etc.
         LoadEntities();
+        // SCM-start
+        FinishCreation();
+    }
 
+    private void FinishCreation()
+    {
+        // SCM-end
         // Get the lists of maps, grids, orphan, and nullspace entities
         GetRootEntities();
 
@@ -216,7 +222,13 @@ public sealed partial class EntityDeserializer :
         ValidateMapIds();
         BuildEntityHierarchy();
         StartEntitiesInternal();
+        // SCM-start
+        FinishStartup();
+    }
 
+    private void FinishStartup()
+    {
+        // SCM-end
         // Set loaded entity metadata
         SetMapInitLifestage();
         SetPaused();
@@ -499,16 +511,113 @@ public sealed partial class EntityDeserializer :
         _log.Debug($"Read tilemap in {_stopwatch.Elapsed}");
     }
 
-    private void AllocateEntities()
+    // SCM-start
+    private void ReserveEntities()
     {
-        _stopwatch.Restart();
-
-        // SCM-start
         var count = YamlEntities.Count;
         Result.Entities.EnsureCapacity(count);
         UidMap.EnsureCapacity(count);
         Entities.EnsureCapacity(count);
-        // SCM-end
+    }
+
+    private EntityUid AllocateEntity(EntityPrototype? proto, EntData ent)
+    {
+        var entity = EntMan.AllocEntity(proto);
+        Result.Entities.Add(entity);
+        UidMap.Add(ent.YamlId, entity);
+        Entities.Add(entity, ent);
+
+        if (ent.PostInit)
+            PostMapInit.Add(entity);
+
+        if (ent.Paused)
+            Paused.Add(entity);
+
+        if (ent.ToDelete)
+            ToDelete.Add(entity);
+
+        if (Options.StoreYamlUids)
+            EntMan.AddComponent<YamlUidComponent>(entity).Uid = ent.YamlId;
+
+        return entity;
+    }
+
+    // Only pre-init grids with a single root can be held paused throughout a staged load.
+    internal bool CanStageGrid => Result.Version >= 7 && Result.Category == FileCategory.Grid
+        && MapYamlIds.Count == 0 && NullspaceYamlIds.Count == 0
+        && GridYamlIds.Count == 1 && OrphanYamlIds.Count == 1 && GridYamlIds[0] == OrphanYamlIds[0]
+        && YamlEntities.Values.All(ent => !ent.PostInit && ent.Paused);
+
+    internal IEnumerable<EntityUid> CreateGridEntities()
+    {
+        ReserveEntities();
+        foreach (var (protoId, ents) in Prototypes)
+        {
+            var proto = protoId == string.Empty ? null : _proto.Index<EntityPrototype>(protoId);
+            foreach (var ent in ents)
+            {
+                var uid = AllocateEntity(proto, ent);
+                // Keep unfinished entities out of normal ECS queries. SetPaused raises the real event once.
+                _metaQuery.Comp(uid).PauseTime = Timing.CurTime;
+                yield return uid;
+            }
+        }
+
+        // All YAML references must resolve before loading the first component.
+        foreach (var (uid, data) in Entities)
+        {
+            ReadEntity(uid, data);
+            yield return uid;
+        }
+
+        CurrentReadingEntity = null;
+        FinishCreation();
+    }
+
+    internal IEnumerable<EntityUid> StartGridEntities()
+    {
+        AdoptGrids();
+        ValidateMapIds();
+        BuildEntityHierarchy();
+        foreach (var uid in SortedEntities)
+        {
+            var meta = _metaQuery.Comp(uid);
+            StartupEntity(uid, meta);
+            yield return uid;
+        }
+
+        FinishStartup();
+    }
+
+    internal static void PublishEntity(EntityManager manager, EntityUid uid, MetaDataComponent meta)
+    {
+        // Initialization can stamp the tick without raising EntityDirtied. Publish even in that case.
+        meta.EntityLastModifiedTick = GameTick.Zero;
+        manager.DirtyEntity(uid, meta);
+    }
+
+    internal static void RebaseNetTicks(MetaDataComponent meta, GameTick tick)
+    {
+        // Components allocated on earlier ticks are new to the client. Preserve ResetNetTicks' zeroes
+        // for prototype defaults, but never send just a field delta when startup first changes one.
+        if (meta.LastComponentRemoved != GameTick.Zero)
+            meta.LastComponentRemoved = tick;
+        foreach (var component in meta.NetComponents.Values)
+        {
+            if (component.CreationTick != GameTick.Zero)
+                component.CreationTick = tick;
+            if (component.LastModifiedTick != GameTick.Zero)
+                component.LastModifiedTick = tick;
+            if (component is IComponentDelta delta)
+                delta.LastUnclassifiedDirty = tick;
+        }
+    }
+    // SCM-end
+
+    private void AllocateEntities()
+    {
+        _stopwatch.Restart();
+        ReserveEntities(); // SCM
 
         foreach (var (protoId, ents) in Prototypes)
         {
@@ -517,24 +626,7 @@ public sealed partial class EntityDeserializer :
                 : _proto.Index<EntityPrototype>(protoId);
 
             foreach (var ent in ents)
-            {
-                var entity = EntMan.AllocEntity(proto);
-                Result.Entities.Add(entity);
-                UidMap.Add(ent.YamlId, entity);
-                Entities.Add(entity, ent);
-
-                if (ent.PostInit)
-                    PostMapInit.Add(entity);
-
-                if (ent.Paused)
-                    Paused.Add(entity);
-
-                if (ent.ToDelete)
-                    ToDelete.Add(entity);
-
-                if (Options.StoreYamlUids)
-                    EntMan.AddComponent<YamlUidComponent>(entity).Uid = ent.YamlId;
-            }
+                AllocateEntity(proto, ent); // SCM
         }
 
         _log.Debug($"Allocated {Entities.Count} entities in {_stopwatch.Elapsed}");
@@ -574,6 +666,14 @@ public sealed partial class EntityDeserializer :
         }
     }
 
+    // SCM-start
+    private void ReadEntity(EntityUid entity, EntData data)
+    {
+        CurrentReadingEntity = data;
+        LoadEntity(entity, _metaQuery.Comp(entity), data.Components, data.MissingComponents);
+    }
+    // SCM-end
+
     private void LoadEntities()
     {
         _stopwatch.Restart();
@@ -583,8 +683,7 @@ public sealed partial class EntityDeserializer :
             try
             {
 #endif
-                CurrentReadingEntity = data;
-                LoadEntity(entity, _metaQuery.Comp(entity), data.Components, data.MissingComponents);
+                ReadEntity(entity, data); // SCM
 #if EXCEPTION_TOLERANCE
             }
             catch (Exception e)
@@ -638,6 +737,11 @@ public sealed partial class EntityDeserializer :
         if (proto != null)
         {
             var plan = proto.GetLoadPlan(_factory);
+            // SCM-start
+            // Maps can omit prototype components. Avoid oversizing these dictionaries.
+            if (missingComps is not { Count: > 0 })
+                meta.NetComponents.EnsureCapacity(meta.NetComponents.Count + plan.AdditionalNetComponentCount);
+            // SCM-end
             for (var i = 0; i < plan.Registrations.Length; i++)
             {
                 var compReg = plan.Registrations[i];

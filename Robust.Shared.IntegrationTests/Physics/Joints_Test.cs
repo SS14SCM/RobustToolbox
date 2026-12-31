@@ -51,7 +51,7 @@ internal sealed class Joints_Test
 
         EntityUid Spawn(float x)
         {
-            var uid = entities.SpawnEntity(null, new MapCoordinates(x, 0, map));
+            var uid = entities.Spawn(null, new MapCoordinates(x, 0, map)); // SCM
             var body = entities.AddComponent<PhysicsComponent>(uid);
             physics.SetBodyType(uid, BodyType.Dynamic, body: body);
             var fixture = new Fixture(new PhysShapeCircle(0.2f), 1, 1, true);

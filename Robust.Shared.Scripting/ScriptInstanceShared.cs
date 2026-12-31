@@ -108,7 +108,13 @@ namespace Robust.Shared.Scripting
             var compilation = script.GetCompilation();
             var model = compilation.GetSemanticModel(compilation.SyntaxTrees.First());
 
+            // SCM-start
+            // The async Roslyn API requires a workspace Document. A live script keeps its
+            // previous submissions in the compilation and has no corresponding Document.
+#pragma warning disable CS0618
             var classified = Classifier.GetClassifiedSpans(model, TextSpan.FromBounds(0, code.Length), workspace);
+#pragma warning restore CS0618
+            // SCM-end
 
             var current = 0;
             foreach (var span in classified)

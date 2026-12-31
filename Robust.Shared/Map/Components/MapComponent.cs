@@ -23,6 +23,11 @@ namespace Robust.Shared.Map.Components
 
         [DataField, Access(typeof(SharedMapSystem))]
         public bool MapInitialized;
+
+        // SCM-start
+        // Server-only lifetime of a private staging map. Neither saved nor part of MapComponentState.
+        internal bool DeferPublication;
+        // SCM-end
     }
 
     /// <summary>

@@ -146,6 +146,10 @@ internal sealed partial class PvsSystem
         }
 
         var parent = xform.ParentUid;
+        // SCM-start
+        if (!parent.IsValid() && IsDeferredMap(uid))
+            return false;
+        // SCM-end
 
         // First we process all parents. This is because while this entity may already have been added
         // to the toSend set, it doesn't guarantee that its parents have been. E.g., if a player ghost just teleported
@@ -220,8 +224,10 @@ internal sealed partial class PvsSystem
                 continue; // SCM
             }
 
-            CacheOverrideParents(uid, _cachedGlobalOverride, _globalOverrideSet, out var xform);
-            CacheOverrideChildren(uid, xform, _cachedGlobalOverride, _globalOverrideSet, _globalOverrideExpandedSet); // SCM
+            // SCM-start
+            if (CacheOverrideParents(uid, _cachedGlobalOverride, _globalOverrideSet, out var xform))
+                CacheOverrideChildren(uid, xform, _cachedGlobalOverride, _globalOverrideSet, _globalOverrideExpandedSet);
+            // SCM-end
         }
     }
 
@@ -235,6 +241,11 @@ internal sealed partial class PvsSystem
 
         if (set.Contains(uid)) // SCM
             return true; // SCM
+
+        // SCM-start
+        if (!xform.ParentUid.IsValid() && IsDeferredMap(uid))
+            return false;
+        // SCM-end
 
         if (xform.ParentUid != EntityUid.Invalid && !CacheOverrideParents(xform.ParentUid, list, set, out _))
             return false;

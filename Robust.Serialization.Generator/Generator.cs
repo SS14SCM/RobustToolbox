@@ -1287,13 +1287,13 @@ public class Generator : IIncrementalGenerator
                     continue;
 
                 if (field.Symbol is not IPropertySymbol fieldProperty ||
-                    !Equals(fieldProperty.OverriddenProperty, other.Symbol))
+                    !SymbolEqualityComparer.Default.Equals(fieldProperty.OverriddenProperty, other.Symbol)) // SCM
                 {
                     continue;
                 }
 
                 if (other.Symbol is not IPropertySymbol otherProperty ||
-                    !Equals(field.Symbol, otherProperty.OverriddenProperty))
+                    !SymbolEqualityComparer.Default.Equals(field.Symbol, otherProperty.OverriddenProperty)) // SCM
                 {
                     continue;
                 }

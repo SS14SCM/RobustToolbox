@@ -20,6 +20,7 @@ namespace Robust.Shared.GameObjects
         ComponentLifeStage LifeStage { get; internal set; }
 
         internal bool Networked { get; set; }
+        internal EntityUid OwnerUid { get; set; } // SCM
 
         /// <summary>
         ///     Whether this component should be synchronized with clients when modified.

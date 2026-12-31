@@ -181,32 +181,31 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
         /// <returns>What current status of the contact is (e.g. start touching, end touching, etc.)</returns>
         internal ContactStatus Update(Transform bodyATransform, Transform bodyBTransform, out bool wake)
         {
-            var oldManifold = Manifold;
-
             // Re-enable this contact.
             Enabled = true;
 
-            bool touching;
             var wasTouching = IsTouching;
 
             wake = false;
-            var sensor = !(FixtureA!.Hard && FixtureB!.Hard);
-
-            // Is this contact a sensor?
-            if (sensor)
+            // SCM-start
+            // Sensors only need overlap and transitions. Keep the warm-start copy on the solid path.
+            var fixtureA = FixtureA!;
+            var fixtureB = FixtureB!;
+            if (!fixtureA.Hard || !fixtureB.Hard)
             {
-                var shapeA = FixtureA!.Shape;
-                var shapeB = FixtureB!.Shape;
-                touching = _manifoldManager.TestOverlap(shapeA,  ChildIndexA, shapeB, ChildIndexB, bodyATransform, bodyBTransform);
-
-                // Sensors don't generate manifolds.
+                IsTouching = _manifoldManager.TestOverlap(fixtureA.Shape, ChildIndexA, fixtureB.Shape, ChildIndexB,
+                    bodyATransform, bodyBTransform);
                 Manifold.PointCount = 0;
+                return GetContactStatus(this, wasTouching);
             }
-            else
-            {
-                Evaluate(ref Manifold, bodyATransform, bodyBTransform);
-                touching = Manifold.PointCount > 0;
 
+            var oldManifold = Manifold;
+            Evaluate(ref Manifold, bodyATransform, bodyBTransform);
+            var touching = Manifold.PointCount > 0;
+            // SCM-end
+
+            if (touching) // SCM
+            {
                 // Match old contact ids to new contact ids and copy the
                 // stored impulses to warm start the solver.
                 var points = Manifold.Points.AsSpan;
@@ -233,21 +232,14 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
 
                     points[i] = mp2;
                 }
-
-                if (touching != wasTouching)
-                {
-                    wake = true;
-                }
             }
 
+            wake = touching != wasTouching; // SCM
             IsTouching = touching;
             var status = GetContactStatus(this, wasTouching);
 
 #if DEBUG
-            if (!sensor)
-            {
-                _debugPhysics.HandlePreSolve(this, oldManifold);
-            }
+            _debugPhysics.HandlePreSolve(this, oldManifold); // SCM
 #endif
 
             return status;

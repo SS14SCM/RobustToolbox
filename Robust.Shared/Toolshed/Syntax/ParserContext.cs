@@ -179,8 +179,8 @@ public sealed partial class ParserContext
     [PublicAPI]
     public void DebugPrint()
     {
-        Logger.DebugS("parser", string.Join(", ", _blockStack));
-        Logger.DebugS("parser", Input);
+        Logger.GetSawmill("parser").Debug(string.Join(", ", _blockStack)); // SCM
+        Logger.GetSawmill("parser").Debug(Input); // SCM
         MakeDebugPointer(Index);
         MakeDebugPointer(MaxIndex, '|');
     }
@@ -190,7 +190,7 @@ public sealed partial class ParserContext
         var builder = new StringBuilder();
         builder.Append(' ', pointAt);
         builder.Append(pointer);
-        Logger.DebugS("parser", builder.ToString());
+        Logger.GetSawmill("parser").Debug(builder.ToString()); // SCM
     }
 
     private string? MaybeGetWord(bool advanceIndex, Func<Rune, bool>? test)

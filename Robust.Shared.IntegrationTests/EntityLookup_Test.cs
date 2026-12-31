@@ -546,6 +546,36 @@ namespace Robust.UnitTesting.Shared
             mapSystem.DeleteMap(mapId);
         }
 
+        // SCM-start
+        [Test]
+        public void TypedRangeQueryFollowsTheParentAcrossMaps()
+        {
+            var server = RobustServerSimulation.NewSimulation().InitializeInstance();
+            var em = server.Resolve<IEntityManager>();
+            var lookup = em.System<EntityLookupSystem>();
+            var transforms = em.System<SharedTransformSystem>();
+            var first = server.CreateMap();
+            var second = server.CreateMap();
+            var parent = em.SpawnAttachedTo(null, new EntityCoordinates(first.Uid, Vector2.Zero));
+            var body = GetPhysicsEntity(em, new MapCoordinates(Vector2.Zero, first.MapId), FixtureLayer, FixtureMask);
+            transforms.SetCoordinates(body, new EntityCoordinates(parent, Vector2.Zero));
+
+            var found = new HashSet<Entity<PhysicsComponent>>();
+            void Check(MapId map, bool present)
+            {
+                found.Clear();
+                lookup.GetEntitiesInRange(map, Vector2.Zero, 16, found);
+                Assert.That(found.Any(e => e.Owner == body), Is.EqualTo(present));
+            }
+
+            Check(first.MapId, true);
+            Check(second.MapId, false);
+            transforms.SetCoordinates(parent, new EntityCoordinates(second.Uid, Vector2.Zero));
+            Check(first.MapId, false);
+            Check(second.MapId, true);
+        }
+        // SCM-end
+
         private struct FixtureCallbackState
         {
             public int Count;

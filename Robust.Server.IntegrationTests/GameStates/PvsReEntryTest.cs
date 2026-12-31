@@ -109,7 +109,7 @@ public sealed class PvsReEntryTest : RobustIntegrationTest
 
         // Entities can queue a predicted deletion after they have already left PVS. PVS is still authoritative
         // and should take priority.
-        await client.WaitPost(() => cEntMan.PredictedQueueDeleteEntity(cEntMan.GetEntity(entity)));
+        await client.WaitPost(() => cEntMan.QueueDeleteEntity(cEntMan.GetEntity(entity))); // SCM
         await RunTicksSync(server, client, 2);
         Assert.That(meta.Flags & MetaDataFlags.Detached, Is.EqualTo(MetaDataFlags.Detached));
 
@@ -210,13 +210,13 @@ public sealed class PvsReEntryTest : RobustIntegrationTest
             map = server.System<SharedMapSystem>().CreateMap();
             coords = new EntityCoordinates(map, default);
 
-            var playerUid = sEntMan.SpawnEntity(null, coords);
-            var entUid = sEntMan.SpawnEntity(null, coords);
+            var playerUid = sEntMan.SpawnAttachedTo(null, coords); // SCM
+            var entUid = sEntMan.SpawnAttachedTo(null, coords); // SCM
             var comp = sEntMan.EnsureComponent<PvsReEntryReplayTestComponent>(entUid);
             comp.Value = 1;
             sEntMan.Dirty(entUid, comp);
 
-            var dirtyEntUid = sEntMan.SpawnEntity(null, coords);
+            var dirtyEntUid = sEntMan.SpawnAttachedTo(null, coords); // SCM
             comp = sEntMan.EnsureComponent<PvsReEntryReplayTestComponent>(dirtyEntUid);
             comp.Value = 1;
             sEntMan.Dirty(dirtyEntUid, comp);

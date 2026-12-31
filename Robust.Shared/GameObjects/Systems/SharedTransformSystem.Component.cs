@@ -1652,7 +1652,7 @@ public abstract partial class SharedTransformSystem
     {
         var current = GetWorldRotation(component);
         var diff = angle - current;
-        SetLocalRotation(component, component.LocalRotation + diff);
+        SetLocalRotation(component.OwnerUid, component.LocalRotation + diff, component); // SCM
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1666,7 +1666,7 @@ public abstract partial class SharedTransformSystem
     {
         var current = GetWorldRotation(component, xformQuery);
         var diff = angle - current;
-        SetLocalRotation(component, component.LocalRotation + diff);
+        SetLocalRotation(component.OwnerUid, component.LocalRotation + diff, component); // SCM
     }
 
     #endregion

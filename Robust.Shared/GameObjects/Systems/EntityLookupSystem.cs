@@ -210,7 +210,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
             if (childXform.Broadphase == null)
                 continue;
 
-            DebugTools.Assert(childXform.Broadphase.Value.Uid == component.Owner);
+            DebugTools.AssertOwner(childXform.Broadphase.Value.Uid, component); // SCM
             DebugTools.Assert(!_gridQuery.HasComp(child));
 
             childXform.Broadphase = null;
@@ -323,7 +323,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         var (worldPos, worldRot) = _transform.GetWorldPositionRotation(xform);
         var mapTransform = new Transform(worldPos, worldRot);
 
-        var (_, broadWorldRot, _, broadInvMatrix) = _transform.GetWorldPositionRotationMatrixWithInv(broadphase.Owner);
+        var (_, broadWorldRot, _, broadInvMatrix) = _transform.GetWorldPositionRotationMatrixWithInv(broadphase.OwnerUid); // SCM
         var broadphaseTransform = new Transform(Vector2.Transform(mapTransform.Position, broadInvMatrix), mapTransform.Quaternion2D.Angle - broadWorldRot);
         var tree = body.BodyType == BodyType.Static ? broadphase.StaticTree : broadphase.DynamicTree;
         DebugTools.Assert(fixture.ProxyCount == 0);
@@ -454,9 +454,9 @@ public sealed partial class EntityLookupSystem : EntitySystem
         PhysicsComponent body,
         FixturesComponent manager)
     {
-        DebugTools.Assert(!_container.IsEntityOrParentInContainer(body.Owner, null, xform));
-        DebugTools.Assert(xform.Broadphase == null || xform.Broadphase == new BroadphaseData(broadphase.Owner, body.CanCollide, body.BodyType == BodyType.Static));
-        DebugTools.Assert(broadphase.Owner == broadUid);
+        DebugTools.Assert(!_container.IsEntityOrParentInContainer(uid, null, xform)); // SCM
+        DebugTools.Assert(xform.Broadphase == null || xform.Broadphase == new BroadphaseData(broadUid, body.CanCollide, body.BodyType == BodyType.Static)); // SCM
+        DebugTools.AssertOwner(broadUid, broadphase); // SCM
 
         xform.Broadphase ??= new(broadUid, body.CanCollide, body.BodyType == BodyType.Static);
         var tree = body.BodyType == BodyType.Static ? broadphase.StaticTree : broadphase.DynamicTree;
@@ -479,7 +479,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         IBroadPhase tree,
         Transform broadphaseTransform)
     {
-        DebugTools.Assert(body.Owner == uid);
+        DebugTools.AssertOwner(uid, body); // SCM
         xform.Broadphase ??= new(broadUid, body.CanCollide, body.BodyType == BodyType.Static);
 
         foreach (var (id, fixture) in manager.Fixtures)
@@ -734,16 +734,16 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
         if (oldBroadphase != null && oldBroadphase != newBroadphase)
         {
-            RemoveFromEntityTree(oldBroadphase.Owner, oldBroadphase, uid, xform);
+            RemoveFromEntityTree(oldBroadphase.OwnerUid, oldBroadphase, uid, xform); // SCM
         }
 
         if (newBroadphase == null)
             return;
 
-        var newBroadphaseXform = _xformQuery.GetComponent(newBroadphase.Owner);
+        var newBroadphaseXform = _xformQuery.GetComponent(newBroadphase.OwnerUid); // SCM
 
         AddOrUpdateEntityTree(
-            newBroadphase.Owner,
+            newBroadphase.OwnerUid, // SCM
             newBroadphase,
             newBroadphaseXform,
             uid,
@@ -757,9 +757,9 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
         if (TryFindBroadphase(xform, out var broadphase))
             AddOrUpdateEntityTreeDown(
-                broadphase.Owner,
+                broadphase.OwnerUid, // SCM
                 broadphase,
-                _xformQuery.GetComponent(broadphase.Owner),
+                _xformQuery.GetComponent(broadphase.OwnerUid), // SCM
                 uid,
                 xform,
                 recursive);
@@ -776,7 +776,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         if (!TryGetCurrentBroadphase(xform, out var broadphase))
             return;
 
-        AddOrUpdateEntityTree(broadphase.Owner, broadphase, uid, xform);
+        AddOrUpdateEntityTree(broadphase.OwnerUid, broadphase, uid, xform); // SCM
     }
 
     private void AddOrUpdateEntityTree(EntityUid broadUid,
@@ -785,7 +785,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         TransformComponent xform,
         bool recursive = true)
     {
-        var broadphaseXform = _xformQuery.GetComponent(broadphase.Owner);
+        var broadphaseXform = _xformQuery.GetComponent(broadUid); // SCM
 
         AddOrUpdateEntityTree(
             broadUid,
@@ -914,7 +914,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         DebugTools.Assert(!HasComp<MapGridComponent>(uid));
         DebugTools.Assert(!HasComp<MapComponent>(uid));
 
-        RemoveFromEntityTree(broadphase.Owner, broadphase, uid, xform);
+        RemoveFromEntityTree(broadphase.OwnerUid, broadphase, uid, xform); // SCM
     }
 
     /// <summary>
@@ -987,7 +987,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
             // broadphase was probably deleted
             AssertMissingBroadphaseExpected(old.Uid);
 
-            ClearFixtureProxiesAfterBroadphaseDeleted(xform.Owner);
+            ClearFixtureProxiesAfterBroadphaseDeleted(xform.OwnerUid); // SCM
             xform.Broadphase = null;
             return false;
         }
@@ -1039,7 +1039,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         TransformComponent xform,
         [NotNullWhen(true)] out BroadphaseComponent? broadphase)
     {
-        if (xform.MapID == MapId.Nullspace || _container.IsEntityOrParentInContainer(xform.Owner, null, xform))
+        if (xform.MapID == MapId.Nullspace || _container.IsEntityOrParentInContainer(xform.OwnerUid, null, xform)) // SCM
         {
             broadphase = null;
             return false;

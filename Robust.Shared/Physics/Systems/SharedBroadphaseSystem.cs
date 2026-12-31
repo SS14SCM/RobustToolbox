@@ -458,7 +458,7 @@ namespace Robust.Shared.Physics.Systems
             // If it's the same broadphase as our body's one then don't need to translate the AABB.
             // SCM-start
             BroadphaseComponent broadphaseComp;
-            if (proxyBroad.Owner == broadphase)
+            if (proxyBroad.OwnerUid == broadphase)
             {
                 aabb = proxy.AABB;
                 broadphaseComp = proxyBroad;

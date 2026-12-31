@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Robust.Shared.Exceptions;
+using Robust.Shared.IoC; // SCM
 using Robust.Shared.Log;
 using Robust.Shared.Toolshed.Syntax;
 using Robust.Shared.Toolshed.TypeParsers;
@@ -226,11 +227,14 @@ internal static class ReflectionExtensions
 
     public static void DumpGenericInfo(this Type t)
     {
-        Logger.Debug($"Info for {t.PrettyName()}");
-        Logger.Debug(
+        // SCM-start
+        var log = IoCManager.Resolve<ILogManager>().RootSawmill;
+        log.Debug($"Info for {t.PrettyName()}");
+        log.Debug(
             $"GP {t.IsGenericParameter} | MP {t.IsGenericMethodParameter} | TP {t.IsGenericTypeParameter} | DEF {t.IsGenericTypeDefinition} | TY {t.IsGenericType} | CON {t.IsConstructedGenericType}");
         if (t.IsGenericParameter)
-            Logger.Debug($"CONSTRAINTS: {string.Join(", ", t.GetGenericParameterConstraints().Select(PrettyName))}");
+            log.Debug($"CONSTRAINTS: {string.Join(", ", t.GetGenericParameterConstraints().Select(PrettyName))}");
+        // SCM-end
         if (!t.IsGenericTypeDefinition && IsGenericRelated(t) && t.IsGenericType)
             DumpGenericInfo(t.GetGenericTypeDefinition());
         foreach (var p in t.GetGenericArguments())

@@ -26,6 +26,35 @@ namespace Robust.UnitTesting.Shared.Map
             return sim;
         }
 
+        // SCM-start
+        [TestCase(0, 0)]
+        [TestCase(1, 1)]
+        [TestCase(7, 3)]
+        [TestCase(16, 16)]
+        [TestCase(32, 32)]
+        public void ChunkSnapshotPreservesTileOrderAndValues(int size, int requested)
+        {
+            var chunk = new MapChunk(-1, 2, (ushort) size);
+            var expected = new Tile[requested * requested];
+            for (ushort x = 0; x < size; x++)
+            {
+                for (ushort y = 0; y < size; y++)
+                {
+                    var tile = new Tile(1 + x * size + y, (byte) x, (byte) y, (byte) ((x + y) % 8));
+                    chunk.Tiles[x, y] = tile;
+                    if (x < requested && y < requested)
+                        expected[x * requested + y] = tile;
+                }
+            }
+
+            var snapshot = chunk.CopyTileData((ushort) requested);
+            if (size != 0)
+                chunk.Tiles[0, 0] = Tile.Empty;
+
+            Assert.That(snapshot, Is.EqualTo(expected));
+        }
+        // SCM-end
+
         [Test]
         public void GetTileRefCoords()
         {

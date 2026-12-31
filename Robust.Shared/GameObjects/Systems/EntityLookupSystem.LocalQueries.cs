@@ -140,7 +140,7 @@ public sealed partial class EntityLookupSystem
     {
         var intersecting = new HashSet<EntityUid>();
 
-        AddLocalEntitiesIntersecting(lookup.Owner, intersecting, localAABB, flags, lookup);
+        AddLocalEntitiesIntersecting(lookup.OwnerUid, intersecting, localAABB, flags, lookup); // SCM
         AddContained(intersecting, flags);
 
         return intersecting;

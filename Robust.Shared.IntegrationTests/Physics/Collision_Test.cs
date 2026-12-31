@@ -71,7 +71,7 @@ internal sealed class Collision_Test
 
         Entity<PhysicsComponent> Spawn(float x)
         {
-            var uid = entities.SpawnEntity(null, new MapCoordinates(new Vector2(x, 0), map.MapId));
+            var uid = entities.Spawn(null, new MapCoordinates(new Vector2(x, 0), map.MapId)); // SCM
             var body = entities.AddComponent<PhysicsComponent>(uid);
             physics.SetBodyType(uid, BodyType.Dynamic, body: body);
             fixtures.CreateFixture(uid, "circle", new Fixture(new PhysShapeCircle(0.5f), 1, 1, true), body: body);

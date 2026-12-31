@@ -402,9 +402,14 @@ public abstract partial class SharedPhysicsSystem
             return;
         // SCM-end
 
-        // Due to the fact some contacts may be removed (and we need to update this array as we iterate).
-        // the length may not match the actual contact count, hence we track the index.
-        var contacts = ArrayPool<Contact>.Shared.Rent(ContactCount);
+        // SCM-start
+        static bool HasAwakeBody(PhysicsComponent a, PhysicsComponent b) =>
+            (a.Awake && a.BodyType != BodyType.Static) || (b.Awake && b.BodyType != BodyType.Static);
+
+        // Callbacks can remove contacts. Capture capacity now and rent only for the first survivor.
+        var capacity = ContactCount;
+        Contact[]? contacts = null;
+        // SCM-end
         var index = 0;
 
         // Can be changed while enumerating
@@ -422,16 +427,14 @@ public abstract partial class SharedPhysicsSystem
                 continue;
 
             // No longer pre-init and can be used in the solver.
-            contact.Flags &= ~ContactFlags.PreInit;
-            Fixture fixtureA = contact.FixtureA!;
-            Fixture fixtureB = contact.FixtureB!;
-            int indexA = contact.ChildIndexA;
-            int indexB = contact.ChildIndexB;
+            // SCM-start
+            var flags = contact.Flags;
+            if ((flags & ContactFlags.PreInit) != 0)
+                contact.Flags = flags & ~ContactFlags.PreInit;
 
             var bodyA = contact.BodyA!;
             var bodyB = contact.BodyB!;
-            var uidA = contact.EntityA;
-            var uidB = contact.EntityB;
+            // SCM-end
 
             // Do not try to collide disabled bodies
             if (!bodyA.CanCollide || !bodyB.CanCollide)
@@ -449,8 +452,21 @@ public abstract partial class SharedPhysicsSystem
                 continue;
             }
 
-            // Is this contact flagged for filtering?
-            if ((contact.Flags & ContactFlags.Filter) != 0x0)
+            // SCM-start
+            // A sleeping pair still needs refiltering when a mask or joint changes.
+            var needsFilter = (flags & ContactFlags.Filter) != 0;
+            if (!needsFilter && !HasAwakeBody(bodyA, bodyB))
+                continue;
+
+            var fixtureA = contact.FixtureA!;
+            var fixtureB = contact.FixtureB!;
+            var indexA = contact.ChildIndexA;
+            var indexB = contact.ChildIndexB;
+            var uidA = contact.EntityA;
+            var uidB = contact.EntityB;
+            // SCM-end
+
+            if (needsFilter) // SCM
             {
                 // Check default filtering
                 if (!ShouldCollide(fixtureA, fixtureB) ||
@@ -463,17 +479,12 @@ public abstract partial class SharedPhysicsSystem
 
                 // Clear the filtering flag.
                 contact.Flags &= ~ContactFlags.Filter;
+                // SCM-start
+                // Filtering callbacks can change the awake state.
+                if (!HasAwakeBody(bodyA, bodyB))
+                    continue;
+                // SCM-end
             }
-
-            bool activeA = bodyA.Awake && bodyA.BodyType != BodyType.Static;
-            bool activeB = bodyB.Awake && bodyB.BodyType != BodyType.Static;
-
-            // At least one body must be awake and it must be dynamic or kinematic.
-            if (activeA == false && activeB == false)
-            {
-                continue;
-            }
-
 
             if (xformA.MapUid == null || xformA.MapUid != xformB.MapUid)
             {
@@ -495,6 +506,7 @@ public abstract partial class SharedPhysicsSystem
                 {
                     // Grid contact is still alive.
                     contact.Flags &= ~ContactFlags.Island;
+                    contacts ??= ArrayPool<Contact>.Shared.Rent(capacity); // SCM
                     if (index >= contacts.Length)
                     {
                         Log.Error($"Insufficient contact length at 388! Index {index} and length is {contacts.Length}. Tell Sloth");
@@ -554,6 +566,7 @@ public abstract partial class SharedPhysicsSystem
             // Contact is actually going to live for manifold generation and solving.
             // This can also short-circuit above for grid contacts.
             contact.Flags &= ~ContactFlags.Island;
+            contacts ??= ArrayPool<Contact>.Shared.Rent(capacity); // SCM
             if (index >= contacts.Length)
             {
                 Log.Error($"Insufficient contact length at 429! Index {index} and length is {contacts.Length}. Tell Sloth");
@@ -561,6 +574,11 @@ public abstract partial class SharedPhysicsSystem
 
             contacts[index++] = contact;
         }
+
+        // SCM-start
+        if (contacts == null)
+            return;
+        // SCM-end
 
         var status = ArrayPool<ContactStatus>.Shared.Rent(index);
         var worldPoints = ArrayPool<FixedArray4<Vector2>>.Shared.Rent(index);

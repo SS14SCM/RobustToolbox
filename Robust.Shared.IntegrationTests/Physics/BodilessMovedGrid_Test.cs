@@ -43,7 +43,7 @@ internal sealed class BodilessMovedGrid_Test : RobustIntegrationTest
             Assert.That(entManager.HasComponent<PhysicsComponent>(planet), Is.False, "precondition: a map has no body");
 
             mapSystem.CreateMap(out var otherId);
-            var mover = entManager.SpawnEntity(null, new MapCoordinates(new Vector2(50f, 50f), otherId));
+            var mover = entManager.Spawn(null, new MapCoordinates(new Vector2(50f, 50f), otherId)); // SCM
             var body = entManager.AddComponent<PhysicsComponent>(mover);
             physSystem.SetBodyType(mover, BodyType.Dynamic, body: body);
             var shape = new PolygonShape();

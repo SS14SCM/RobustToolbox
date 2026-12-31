@@ -17,7 +17,7 @@ internal sealed class ReplaceCommand : ToolshedCommand
             var rot = xform.LocalRotation;
             QDel(i); // yeet
             var res = Spawn(prototype, coords);
-            Transform(res).LocalRotation = rot;
+            EntityManager.System<SharedTransformSystem>().SetLocalRotationNoLerp(res, rot); // SCM
             yield return res;
         }
     }

@@ -16,6 +16,15 @@ namespace Robust.Server.GameStates;
 internal sealed partial class PvsSystem
 {
     // SCM-start
+    private bool IsDeferredMap(EntityUid uid) => _mapQuery.TryComp(uid, out var map) && map.DeferPublication;
+
+    // Replays and clients with PVS disabled enumerate allocations as well as running entities.
+    private bool IsStaged(EntityUid uid, MetaDataComponent meta)
+    {
+        return meta.EntityLifeStage < EntityLifeStage.Initialized
+               || _xformQuery.TryComp(uid, out var xform) && xform.MapUid is { } map && IsDeferredMap(map);
+    }
+
     /// <summary>
     /// Generates a network entity state for the given entity.
     /// </summary>
@@ -234,9 +243,8 @@ internal sealed partial class PvsSystem
             var query = AllEntityQuery<MetaDataComponent>();
             while (query.MoveNext(out var uid, out var md))
             {
-                DebugTools.Assert(md.EntityLifeStage >= EntityLifeStage.Initialized, $"Entity {ToPrettyString(uid)} has not been initialized");
                 DebugTools.Assert(md.EntityLifeStage < EntityLifeStage.Terminating, $"Entity {ToPrettyString(uid)} is/has been terminated");
-                if (md.EntityLastModifiedTick <= fromTick)
+                if (md.EntityLastModifiedTick <= fromTick || IsStaged(uid, md)) // SCM
                     continue;
 
                 // Full-state requests must include implicit prototype-backed component data, not just deltas.
@@ -269,10 +277,9 @@ Transform last modified: {Transform(uid).LastModifiedTick}");
 
                 foreach (var uid in add)
                 {
-                    if (!toSend.Add(uid) || !_metaQuery.TryGetComponent(uid, out var md))
+                    if (!toSend.Add(uid) || !_metaQuery.TryGetComponent(uid, out var md) || IsStaged(uid, md)) // SCM
                         continue;
 
-                    DebugTools.Assert(md.EntityLifeStage >= EntityLifeStage.Initialized, $"Entity {ToPrettyString(uid)} has not been initialized");
                     DebugTools.Assert(md.EntityLifeStage < EntityLifeStage.Terminating, $"Entity {ToPrettyString(uid)} is/has been terminated");
                     DebugTools.Assert(md.EntityLastModifiedTick >= md.CreationTick, $"Entity {ToPrettyString(uid)} last modified tick is less than creation tick");
                     DebugTools.Assert(md.EntityLastModifiedTick > fromTick, $"Entity {ToPrettyString(uid)} last modified tick is less than from tick");
@@ -297,10 +304,9 @@ Transform last modified: {Transform(uid).LastModifiedTick}");
                 foreach (var uid in dirty)
                 {
                     DebugTools.Assert(!add.Contains(uid));
-                    if (!toSend.Add(uid) || !_metaQuery.TryGetComponent(uid, out var md))
+                    if (!toSend.Add(uid) || !_metaQuery.TryGetComponent(uid, out var md) || IsStaged(uid, md)) // SCM
                         continue;
 
-                    DebugTools.Assert(md.EntityLifeStage >= EntityLifeStage.Initialized, $"Entity {ToPrettyString(uid)} has not been initialized");
                     DebugTools.Assert(md.EntityLifeStage < EntityLifeStage.Terminating, $"Entity {ToPrettyString(uid)} is/has been terminated");
                     DebugTools.Assert(md.EntityLastModifiedTick >= md.CreationTick, $"Entity {ToPrettyString(uid)} last modified tick is less than creation tick");
                     DebugTools.Assert(md.EntityLastModifiedTick > fromTick, $"Entity {ToPrettyString(uid)} last modified tick is less than from tick");

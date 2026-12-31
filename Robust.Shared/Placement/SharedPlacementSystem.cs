@@ -95,7 +95,7 @@ public abstract partial class SharedPlacementSystem : EntitySystem
             return;
 
         // Replace existing entities if relevant.
-        if (msg.Replacement && prototype.TryGetComponent<PlacementReplacementComponent>(out var replacement, Factory))
+        if (msg.Replacement && prototype.TryComp<PlacementReplacementComponent>(out var replacement, Factory)) // SCM
         {
             var erased = new List<PlacementEntityChange>();
             var seen = new HashSet<EntityUid>();
@@ -105,7 +105,7 @@ public abstract partial class SharedPlacementSystem : EntitySystem
                 if (_xformSystem.GetGrid(coords) is not { } gridUid || !_gridQuery.TryComp(gridUid, out var grid))
                     continue;
 
-                var anchored = _maps.GetAnchoredEntitiesEnumerator(gridUid, grid, _maps.LocalToTile(gridUid, grid, coords));
+                var anchored = _maps.GetAnchoredEntities(gridUid, grid, _maps.LocalToTile(gridUid, grid, coords)); // SCM
 
                 while (anchored.MoveNext(out var ent))
                 {

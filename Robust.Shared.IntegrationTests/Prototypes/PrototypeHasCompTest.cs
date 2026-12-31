@@ -5,6 +5,7 @@ using Robust.Shared.IoC;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Serialization.Manager;
 using Robust.Shared.Serialization.Manager.Attributes;
+using Robust.Shared.Serialization.Markdown.Value; // SCM
 
 namespace Robust.UnitTesting.Shared.Prototypes;
 
@@ -45,6 +46,17 @@ internal sealed class PrototypeHasCompTest : OurRobustUnitTest
         _proto.LoadString(TestPrototypes);
         _proto.ResolveResults();
     }
+
+    // SCM-start
+    [Test]
+    public void TypedPrototypeIdValidatesRequiredComponent()
+    {
+        var serialization = IoCManager.Resolve<ISerializationManager>();
+        var id = new ValueDataNode(TestEntity);
+        Assert.That(serialization.ValidateNode<EntProtoId<TestDefinedComponent>>(id).Valid, Is.True);
+        Assert.That(serialization.ValidateNode<EntProtoId<TestMissingComponent>>(id).Valid, Is.False);
+    }
+    // SCM-end
 
     [Test]
     public void TestHasCompGeneric()

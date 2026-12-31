@@ -125,7 +125,7 @@ public sealed partial class MapLoaderSystem
                && TryFinishLoad(deserializer, source, opts, out result);
     }
 
-    /// <summary>Single-use grid data. No entities or map IDs exist until completion on the main thread.</summary>
+    /// <summary>Single-use grid data. No entities or map IDs exist until loading starts on the main thread.</summary>
     public sealed class PreparedGrid
     {
         internal EntityDeserializer? Reader;
@@ -169,6 +169,163 @@ public sealed partial class MapLoaderSystem
 
         grid = result.Grids.Single();
         return true;
+    }
+
+    /// <summary>
+    /// Consumes a prepared grid on the main thread. The caller owns the empty, paused pre-init map
+    /// and is responsible for MapInit and removing the map. Legacy or post-init files load in one step.
+    /// </summary>
+    /// <remarks>Use a new private map. Call <see cref="StagedGridLoad.PublishForTransfer"/> before moving the grid.</remarks>
+    public StagedGridLoad BeginStagedGrid(PreparedGrid grid, MapId map)
+        => new(this, grid, map);
+
+    public sealed class StagedGridLoad : IDisposable
+    {
+        private readonly MapLoaderSystem _loader;
+        private readonly MapId _map;
+        private readonly EntityUid _target;
+        private readonly string _source;
+        private EntityDeserializer? _reader;
+        private IEnumerator<EntityUid>? _steps;
+
+        /// <summary>Set only on success. Disposing a completed load preserves its grid.</summary>
+        public Entity<MapGridComponent>? Grid { get; private set; }
+
+        internal StagedGridLoad(MapLoaderSystem loader, PreparedGrid grid, MapId map)
+        {
+            _loader = loader;
+            _map = map;
+            _source = grid.Source;
+            if (grid.Reader is not { } reader || !loader._mapSystem.TryGetMap(map, out var target))
+                return;
+
+            _target = target.Value;
+            if (!ValidTarget() || loader.Transform(_target).ChildCount != 0)
+                return;
+
+            var component = loader._mapQuery.Comp(_target);
+            if (component.DeferPublication)
+                return;
+
+            component.DeferPublication = true;
+            grid.Reader = null;
+            _reader = reader;
+            _steps = Load(reader).GetEnumerator();
+        }
+
+        private bool ValidTarget()
+        {
+            var maps = _loader._mapSystem;
+            return maps.TryGetMap(_map, out var uid) && uid == _target
+                   && !_loader.TerminatingOrDeleted(_target)
+                   && !maps.IsInitialized(_target) && maps.IsPaused(_target);
+        }
+
+        /// <summary>
+        /// Runs at least one unit of work. Returns true on completion or failure, including a lost target.
+        /// Budget checks occur between entities, never in the middle of initialization or startup.
+        /// </summary>
+        public bool Step(TimeSpan budget)
+        {
+            if (_steps == null)
+                return true;
+
+            if (!ValidTarget())
+            {
+                Dispose();
+                return true;
+            }
+
+            try
+            {
+                using var group = _loader._loadProfiler.Group("Map load: staged grid");
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (_steps.MoveNext())
+                {
+                    if (System.Diagnostics.Stopwatch.GetElapsedTime(start) >= budget)
+                        return false;
+                }
+            }
+            catch (Exception e)
+            {
+                _loader.Log.Error($"Failed to load staged grid {_source}: {e}");
+            }
+
+            Dispose();
+            return true;
+        }
+
+        private IEnumerable<EntityUid> Load(EntityDeserializer reader)
+        {
+            if (!reader.CanStageGrid)
+            {
+                if (_loader.TryFinishGrid(new PreparedGrid(reader, _source), _map, out var grid))
+                    Grid = grid;
+                yield break;
+            }
+
+            foreach (var uid in reader.CreateGridEntities())
+                yield return uid;
+
+            var result = reader.Result;
+            if (result.Grids.Count != 1 || result.Orphans.Count != 1)
+                yield break;
+
+            var root = result.Grids.Single();
+            if (!result.Orphans.Contains(root.Owner))
+                yield break;
+
+            var merged = new HashSet<EntityUid>();
+            _loader.MergeMaps(reader, new MapLoadOptions { MergeMap = _map }, merged);
+            foreach (var uid in reader.StartGridEntities())
+                yield return uid;
+
+            if (!ValidTarget() || _loader.TerminatingOrDeleted(root.Owner))
+                yield break;
+
+            _loader.MapInitalizeMerged(merged, _map);
+            Grid = root;
+        }
+
+        /// <summary>
+        /// Refresh the complete grid hierarchy in the tick it moves to its destination.
+        /// Keep the staging map private even if placement fails or the caller rolls back the move.
+        /// </summary>
+        public bool PublishForTransfer()
+        {
+            if (Grid is not { } grid || !_loader._mapQuery.TryComp(_target, out var map)
+                || !map.DeferPublication || _loader.TerminatingOrDeleted(grid.Owner)
+                || _loader.Transform(grid.Owner).MapUid != _target)
+                return false;
+
+            PublishHierarchy(grid.Owner);
+            return true;
+        }
+
+        private void PublishHierarchy(EntityUid uid)
+        {
+            var meta = _loader.MetaData(uid);
+            var manager = _loader.EntityManager;
+            EntityDeserializer.RebaseNetTicks(meta, manager.CurrentTick);
+            EntityDeserializer.PublishEntity(manager, uid, meta);
+            foreach (var child in _loader.Transform(uid)._children)
+                PublishHierarchy(child);
+        }
+
+        /// <summary>Aborts an unfinished load, including allocations not yet linked to their parents.</summary>
+        public void Dispose()
+        {
+            _steps?.Dispose();
+            _steps = null;
+            var reader = _reader;
+            _reader = null;
+            if (reader != null && Grid == null)
+            {
+                _loader.Delete(reader.Result);
+                if (_loader._mapQuery.TryComp(_target, out var map))
+                    map.DeferPublication = false;
+            }
+        }
     }
 
     private bool TryPrepare(MappingDataNode data, string source, MapLoadOptions? options,

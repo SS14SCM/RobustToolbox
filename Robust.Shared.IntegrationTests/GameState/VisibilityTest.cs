@@ -10,11 +10,130 @@ using Robust.Shared.GameStates;
 using Robust.Shared.IoC;
 using Robust.Shared.Map;
 using Robust.Shared.Network;
+// SCM-start
+using Robust.Shared.EntitySerialization.Systems;
+using Robust.Shared.Maths;
+using Robust.UnitTesting.Shared.EntitySerialization;
+// SCM-end
 
 namespace Robust.UnitTesting.Shared.GameState;
 
 internal sealed partial class VisibilityTest : RobustIntegrationTest
 {
+    // SCM-start
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task StagedGridIsHiddenUntilPublished(bool pvs)
+    {
+        const string floor = "floor";
+        const string tiles = $"""
+            - type: testTileDef
+              id: space
+            - type: testTileDef
+              id: {floor}
+            """;
+        const string cargoName = "Cargo loaded before the first ACK";
+        var offset = new Vector2(0.5f, 0.5f);
+        await using var pair = await StartConnectedPair(
+            new() { Pool = false, ExtraPrototypes = tiles },
+            new() { Pool = false });
+        var (client, server) = pair;
+        var entities = server.EntMan;
+        var maps = server.System<SharedMapSystem>();
+        var loader = server.System<MapLoaderSystem>();
+        await server.WaitPost(() => server.CfgMan.SetCVar(CVars.NetPVS, pvs));
+        await RunTicksSync(server, client, 10);
+
+        EntityUid destination = default;
+        NetEntity viewer = default;
+        await server.WaitPost(() =>
+        {
+            destination = maps.CreateMap();
+            var actor = entities.SpawnAttachedTo(null, new EntityCoordinates(destination, Vector2.Zero));
+            viewer = entities.GetNetEntity(actor);
+            var session = server.PlayerMan.Sessions.Single();
+            server.PlayerMan.SetAttachedEntity(session, actor);
+            server.PlayerMan.JoinGame(session);
+        });
+        await RunTicksSync(server, client, 10);
+        await client.WaitAssertion(() => Assert.That(client.EntMan.TryGetEntity(viewer, out _), Is.True));
+
+        MapLoaderSystem.StagedGridLoad? load = null;
+        MapId staging = default;
+        NetEntity stagingMap = default;
+        NetEntity[] pending = [];
+        NetEntity grid = default;
+        NetEntity cargo = default;
+        try
+        {
+            await server.WaitAssertion(() =>
+            {
+                SerializationTestHelper.LoadTileDefs(server.ProtoMan, server.ResolveDependency<ITileDefinitionManager>(), "space");
+                maps.CreateMap(out var source, runMapInit: false);
+                var original = maps.CreateGridEntity(source);
+                maps.SetTile(original, Vector2i.Zero, new Tile(server.ProtoMan.Index<TileDef>(floor).TileId));
+                var child = entities.SpawnAttachedTo(null, new EntityCoordinates(original.Owner, offset));
+                server.System<MetaDataSystem>().SetEntityName(child, cargoName);
+                var (data, _) = loader.SerializeEntitiesRecursive([original.Owner]);
+                maps.DeleteMap(source);
+
+                stagingMap = entities.GetNetEntity(maps.CreateMap(out staging, runMapInit: false));
+                Assert.That(loader.TryPrepareGrid(data, nameof(StagedGridIsHiddenUntilPublished), out var prepared));
+                var before = entities.GetEntities().ToHashSet();
+                load = loader.BeginStagedGrid(prepared!, staging);
+                Assert.That(load.Step(TimeSpan.Zero), Is.False);
+                Assert.That(load.Step(TimeSpan.Zero), Is.False);
+                pending = entities.GetEntities().Except(before).Select(uid => entities.GetNetEntity(uid)).ToArray();
+                Assert.That(pending, Has.Length.EqualTo(2));
+            });
+            await AssertHidden();
+
+            await server.WaitAssertion(() =>
+            {
+                Assert.That(load!.Step(TimeSpan.MaxValue), Is.True);
+                Assert.That(load.Grid, Is.Not.Null);
+                grid = entities.GetNetEntity(load.Grid!.Value.Owner);
+                cargo = pending.Single(uid => uid != grid);
+                maps.InitializeMap(staging);
+            });
+            // Let the client acknowledge several ticks after deserialization, before publication.
+            await AssertHidden();
+
+            await server.WaitAssertion(() =>
+            {
+                Assert.That(load!.PublishForTransfer(), Is.True);
+                server.System<SharedTransformSystem>().SetCoordinates(load.Grid!.Value.Owner,
+                    new EntityCoordinates(destination, Vector2.One));
+            });
+            await RunTicksSync(server, client, 10);
+            await client.WaitAssertion(() =>
+            {
+                Assert.That(client.EntMan.TryGetEntity(stagingMap, out _), Is.False);
+                Assert.That(client.EntMan.TryGetEntity(grid, out var receivedGrid), Is.True);
+                Assert.That(client.EntMan.TryGetEntity(cargo, out _), Is.True);
+                Assert.That(client.MetaData(cargo).EntityName, Is.EqualTo(cargoName));
+                Assert.That(client.Transform(cargo).ParentUid, Is.EqualTo(receivedGrid!.Value));
+                Assert.That(client.Transform(cargo).LocalPosition, Is.EqualTo(offset));
+            });
+        }
+        finally
+        {
+            await server.WaitPost(() => load?.Dispose());
+        }
+
+        async Task AssertHidden()
+        {
+            await RunTicksSync(server, client, 10);
+            await client.WaitAssertion(() =>
+            {
+                Assert.That(client.EntMan.TryGetEntity(stagingMap, out _), Is.False);
+                foreach (var uid in pending)
+                    Assert.That(client.EntMan.TryGetEntity(uid, out _), Is.False);
+            });
+        }
+    }
+    // SCM-end
+
     /// <summary>
     /// This tests checks that entity visibility masks are recursively applied to children.
     /// </summary>

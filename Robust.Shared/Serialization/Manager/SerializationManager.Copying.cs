@@ -8,7 +8,6 @@ using Robust.Shared.Serialization.Manager.Exceptions;
 using Robust.Shared.Serialization.Markdown;
 using Robust.Shared.Serialization.TypeSerializers.Interfaces;
 using Robust.Shared.Utility;
-#pragma warning disable CS0618 // Type or member is obsolete
 
 // Avoid accidentally mixing up overloads.
 // ReSharper disable RedundantTypeArgumentsOfMethod
@@ -370,8 +369,8 @@ public sealed partial class SerializationManager
         if (information.SerializationGenerated)
         {
             var generated = Unsafe.As<ISerializationGenerated<T>>(source);
-            var target = generated.Instantiate();
-            generated.Copy(ref target, this, hookCtx, context);
+            var target = InstantiateGenerated(generated); // SCM
+            CopyToGenerated(generated, ref target, hookCtx, context); // SCM
             TryRunAfterHook(target, hookCtx);
             return target;
         }
@@ -426,9 +425,21 @@ public sealed partial class SerializationManager
         DebugTools.Assert(target.GetType() == source.GetType());
 #pragma warning disable CS0618 // Type or member is obsolete
         source.Copy(ref target, this, hookCtx);
-#pragma warning restore CS0618
         TryRunAfterHook(target, hookCtx);
     }
+
+    // SCM-start
+    // These are the generated implementations behind CopyTo and CreateCopy.
+    private static T InstantiateGenerated<T>(ISerializationGenerated<T> source) => source.Instantiate();
+
+    private void CopyToGenerated<T>(
+        ISerializationGenerated<T> source,
+        ref T target,
+        SerializationHookContext hookCtx,
+        ISerializationContext? context)
+        => source.Copy(ref target, this, hookCtx, context);
+#pragma warning restore CS0618
+    // SCM-end
 
     public void CopyTo(object? source, ref object? target, ISerializationContext? context = null, bool skipHook = false, bool notNullableOverride = false)
     {
@@ -486,8 +497,8 @@ public sealed partial class SerializationManager
         if (information.SerializationGenerated && !typeof(T).IsAbstract && !typeof(T).IsInterface)
         {
             var generated = Unsafe.As<ISerializationGenerated<T>>(source);
-            target ??= generated.Instantiate();
-            generated.Copy(ref target, this, hookCtx, context);
+            target ??= InstantiateGenerated(generated); // SCM
+            CopyToGenerated(generated, ref target, hookCtx, context); // SCM
             TryRunAfterHook(target, hookCtx);
             return;
         }
@@ -539,7 +550,7 @@ public sealed partial class SerializationManager
             if (information.SerializationGenerated)
             {
                 var generated = Unsafe.As<ISerializationGenerated<T>>(source);
-                target = generated.Instantiate();
+                target = InstantiateGenerated(generated); // SCM
             }
             else
             {
@@ -619,8 +630,8 @@ public sealed partial class SerializationManager
         if (information.SerializationGenerated)
         {
             var generated = Unsafe.As<ISerializationGenerated<T>>(source);
-            var target = generated.Instantiate();
-            generated.Copy(ref target, this, hookCtx, context);
+            var target = InstantiateGenerated(generated); // SCM
+            CopyToGenerated(generated, ref target, hookCtx, context); // SCM
             TryRunAfterHook(target, hookCtx);
 
             return target;

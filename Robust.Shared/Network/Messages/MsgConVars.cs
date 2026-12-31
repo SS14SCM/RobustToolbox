@@ -23,7 +23,7 @@ namespace Robust.Shared.Network.Messages
         public override void ReadFromBuffer(NetIncomingMessage buffer, IRobustSerializer serializer)
         {
             if(buffer.LengthBytes > MaxMessageSize)
-                Logger.WarningS("net", $"{MsgChannel}: received a large {nameof(MsgConVars)}, {buffer.LengthBytes}B > {MaxMessageSize}B");
+                Logger.GetSawmill("net").Warning($"{MsgChannel}: received a large {nameof(MsgConVars)}, {buffer.LengthBytes}B > {MaxMessageSize}B"); // SCM
 
             Tick = new GameTick(buffer.ReadVariableUInt32());
             var nVars = buffer.ReadInt16();

@@ -284,7 +284,7 @@ namespace Robust.UnitTesting.Client.UserInterface.Controls
 
             Assert.That(grid.Rows, Is.EqualTo(2));
 
-            grid.DisposeAllChildren();
+            grid.RemoveAllChildren(); // SCM
 
             Assert.That(grid.Rows, Is.EqualTo(1));
         }
@@ -316,7 +316,7 @@ namespace Robust.UnitTesting.Client.UserInterface.Controls
 
             Assert.That(grid.Columns, Is.EqualTo(2));
 
-            grid.DisposeAllChildren();
+            grid.RemoveAllChildren(); // SCM
 
             Assert.That(grid.Columns, Is.EqualTo(1));
         }

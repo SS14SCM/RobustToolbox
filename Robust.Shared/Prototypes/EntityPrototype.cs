@@ -326,6 +326,7 @@ namespace Robust.Shared.Prototypes
         {
             var (entity, meta) = ent;
             entityManager.EnsureArchetypeChain(plan);
+            meta.NetComponents.EnsureCapacity(meta.NetComponents.Count + plan.AdditionalNetComponentCount); // SCM
 
             var regs = plan.Registrations;
             var archetypeFrom = plan.ArchetypeFrom!;
@@ -399,7 +400,7 @@ namespace Robust.Shared.Prototypes
             {
                 existed = false;
                 var newComponent = factory.GetComponent(compName);
-                newComponent.Owner = entity;
+                newComponent.OwnerUid = entity; // SCM
                 component = newComponent;
             }
 

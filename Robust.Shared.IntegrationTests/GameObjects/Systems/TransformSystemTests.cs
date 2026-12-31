@@ -87,9 +87,9 @@ namespace Robust.UnitTesting.Shared.GameObjects.Systems
 
             var root = entManager.Spawn(null, new MapCoordinates(new Vector2(10f, 5f), mapId));
             xformSystem.SetLocalRotation(root, Angle.FromDegrees(30));
-            var child = entManager.SpawnEntity(null, new EntityCoordinates(root, new Vector2(2f, -1f)));
+            var child = entManager.SpawnAttachedTo(null, new EntityCoordinates(root, new Vector2(2f, -1f))); // SCM
             xformSystem.SetLocalRotation(child, Angle.FromDegrees(-75));
-            var grandchild = entManager.SpawnEntity(null, new EntityCoordinates(child, new Vector2(0.5f, 3f)));
+            var grandchild = entManager.SpawnAttachedTo(null, new EntityCoordinates(child, new Vector2(0.5f, 3f))); // SCM
             xformSystem.SetLocalRotation(grandchild, Angle.FromDegrees(10));
 
             var rootWorld = xformSystem.GetWorldMatrix(root);

@@ -360,7 +360,15 @@ public abstract partial class ComponentTreeSystem<TTreeComp, TComp> : EntitySyst
     public HashSet<ComponentTreeEntry<TComp>> QueryAabb(MapId mapId, Box2Rotated worldBounds, bool approx = true)
     {
         var state = new HashSet<ComponentTreeEntry<TComp>>();
-        QueryAabb(state, mapId, worldBounds, approx);
+        // SCM-start
+        QueryAabb(ref state,
+            static (ref HashSet<ComponentTreeEntry<TComp>> entries, in ComponentTreeEntry<TComp> value) =>
+            {
+                entries.Add(value);
+                return true;
+            },
+            mapId, worldBounds, approx);
+        // SCM-end
 
         return state;
     }

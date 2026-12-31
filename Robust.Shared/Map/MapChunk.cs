@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices; // SCM
 using JetBrains.Annotations;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map.Components;
@@ -110,6 +111,27 @@ namespace Robust.Shared.Map
 
             return Tiles[xIndex, yIndex];
         }
+
+        // SCM-start
+        internal Tile[] CopyTileData(ushort size)
+        {
+            var snapshot = new Tile[size * (uint) size];
+            if (size == ChunkSize)
+            {
+                // The rightmost dimension is contiguous, matching the wire index x * size + y.
+                if (size != 0)
+                    MemoryMarshal.CreateReadOnlySpan(ref Tiles[0, 0], Tiles.Length).CopyTo(snapshot);
+                return snapshot;
+            }
+
+            // Preserve the grid's stride if it requests only part of the chunk.
+            for (ushort x = 0; x < size; x++)
+            for (ushort y = 0; y < size; y++)
+                snapshot[x * size + y] = GetTile(x, y);
+
+            return snapshot;
+        }
+        // SCM-end
 
         public Tile GetTile(Vector2i indices)
         {

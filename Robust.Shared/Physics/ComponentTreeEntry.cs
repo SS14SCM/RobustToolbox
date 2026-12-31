@@ -13,7 +13,7 @@ public readonly struct ComponentTreeEntry<T> : IEquatable<ComponentTreeEntry<T>>
 {
     public T Component { get; init; }
     public TransformComponent Transform { get; init; }
-    public EntityUid Uid => Component.Owner;
+    public EntityUid Uid => Component.OwnerUid; // SCM
 
     public int CompareTo(ComponentTreeEntry<T> other)
     {

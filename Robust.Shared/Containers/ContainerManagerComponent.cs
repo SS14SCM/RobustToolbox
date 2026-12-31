@@ -28,7 +28,7 @@ public sealed partial class ContainerManagerComponent : Component, ISerializatio
     {
         foreach (var (id, container) in Containers)
         {
-            container.Init(default!, id, (Owner, this));
+            container.Init(default!, id, (OwnerUid, this)); // SCM
         }
     }
 

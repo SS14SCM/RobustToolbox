@@ -183,7 +183,7 @@ public partial class SerializationManager
         // loaded source mapping, and allocate replacement nodes only for fields that compose.
         var newMapping = child.ShallowClone();
         var processedTags = new HashSet<string>();
-        var fieldQueue = new Queue<DataFieldDefinition>(definition.BaseFieldDefinitions);
+        var fieldQueue = definition.CreateFieldQueue(); // SCM
         while (fieldQueue.TryDequeue(out var field))
         {
             if (field.InheritanceBehavior == InheritanceBehavior.Never) continue;
