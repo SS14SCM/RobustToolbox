@@ -1,11 +1,13 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Moq; // SCM
 using NUnit.Framework;
 using Robust.Server.Console; // SCM
 using Robust.Server.Player;
 using Robust.Shared.Enums;
 using Robust.Shared.IoC;
 using Robust.Shared.Network;
+using Robust.Shared.Player; // SCM
 
 namespace Robust.UnitTesting.Shared
 {
@@ -47,6 +49,36 @@ namespace Robust.UnitTesting.Shared
         }
 
         // SCM-start
+        [Test]
+        public void RemoteConsoleRequiresCurrentInGameSession()
+        {
+            var players = new Mock<IPlayerManager>();
+            var channel = new Mock<INetChannel>();
+            var session = new Mock<ICommonSession>();
+            channel.SetupGet(c => c.IsConnected).Returns(true);
+            session.SetupGet(s => s.Channel).Returns(channel.Object);
+            session.SetupGet(s => s.Status).Returns(SessionStatus.Connected);
+
+            ICommonSession? Ready(ICommonSession? expected = null) =>
+                ServerConsoleHost.GetReadyRemoteSession(players.Object, channel.Object, expected);
+
+            Assert.That(Ready(), Is.Null);
+            ICommonSession? resolved = session.Object;
+            players.Setup(p => p.TryGetSessionByChannel(channel.Object, out resolved)).Returns(true);
+            Assert.That(Ready(), Is.Null);
+
+            session.SetupGet(s => s.Status).Returns(SessionStatus.InGame);
+            Assert.That(Ready(), Is.SameAs(session.Object));
+            Assert.That(Ready(session.Object), Is.SameAs(session.Object));
+            Assert.That(Ready(Mock.Of<ICommonSession>()), Is.Null);
+
+            session.SetupGet(s => s.Channel).Returns(Mock.Of<INetChannel>());
+            Assert.That(Ready(session.Object), Is.Null);
+            session.SetupGet(s => s.Channel).Returns(channel.Object);
+            channel.SetupGet(c => c.IsConnected).Returns(false);
+            Assert.That(Ready(session.Object), Is.Null);
+        }
+
         [Test]
         public void RemoteConsoleInputLimit()
         {

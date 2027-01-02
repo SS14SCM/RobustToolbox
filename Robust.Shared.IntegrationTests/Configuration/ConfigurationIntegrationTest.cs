@@ -76,6 +76,50 @@ internal sealed class ConfigurationIntegrationTest : RobustIntegrationTest
         });
     }
 
+    [Test]
+    public async Task ProfilerOverridesPreserveHostConfigAndOtherPerformanceTests()
+    {
+        using var server = StartServer();
+        await server.WaitAssertion(() =>
+        {
+            var cfg = server.Resolve<IServerNetConfigurationManager>();
+            var prof = server.Resolve<Robust.Shared.Profiling.ProfManager>();
+            cfg.SetCVar(CVars.ProfEnabled, false);
+            cfg.SetCVar(CVars.ProfBufferSize, 4096);
+            ((IConfigurationManagerInternal) cfg).OverrideConVars([(CVars.ProfBufferSize.Name, "8192")]);
+
+            byte[] SavedConfig()
+            {
+                using var output = new System.IO.MemoryStream();
+                cfg.SaveToTomlStream(output, [CVars.ProfEnabled.Name, CVars.ProfBufferSize.Name]);
+                return output.ToArray();
+            }
+
+            var original = SavedConfig();
+            cfg.SetProfilerOverride(65536);
+            cfg.ResetPerformanceOverrides();
+            Assert.That(prof.IsEnabled);
+            Assert.That(prof.Buffer.LogBuffer.Length, Is.EqualTo(65536));
+            Assert.That(SavedConfig(), Is.EqualTo(original));
+
+            cfg.SetPerformanceOverride(CVars.NetPvsCompressLevel, 3);
+            cfg.SetProfilerOverride(null);
+            Assert.That(prof.IsEnabled, Is.False);
+            Assert.That(prof.Buffer.LogBuffer.Length, Is.EqualTo(8192));
+            Assert.That(cfg.GetCVar(CVars.NetPvsCompressLevel), Is.EqualTo(3));
+            Assert.That(SavedConfig(), Is.EqualTo(original));
+            cfg.ResetPerformanceOverrides();
+
+            // Even writing the same value explicitly transfers control back to the host.
+            cfg.SetProfilerOverride(65536);
+            cfg.SetCVar(CVars.ProfEnabled, true);
+            cfg.SetCVar(CVars.ProfBufferSize, 65536);
+            cfg.SetProfilerOverride(null);
+            Assert.That(prof.IsEnabled);
+            Assert.That(prof.Buffer.LogBuffer.Length, Is.EqualTo(65536));
+        });
+    }
+
     [Test, NonParallelizable]
     public async Task AutomaticParallelismIgnoresPreviousLimitAndPreservesThreadPool()
     {

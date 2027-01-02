@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Robust.Server.Player;
 using Robust.Shared.Console;
+using Robust.Shared.Enums; // SCM
 using Robust.Shared.IoC;
 using Robust.Shared.Network;
 using Robust.Shared.Network.Messages;
@@ -206,6 +207,17 @@ namespace Robust.Server.Console
         public Func<ICommonSession, string, bool>? RemoteCommandFilter { private get; set; }
         internal const int MaxRemoteCommandLength = 4096;
 
+        internal static ICommonSession? GetReadyRemoteSession(IPlayerManager players, INetChannel channel,
+            ICommonSession? expected = null)
+        {
+            if (!channel.IsConnected || !players.TryGetSessionByChannel(channel, out var session) ||
+                !ReferenceEquals(session.Channel, channel) || session.Status != SessionStatus.InGame ||
+                (expected != null && !ReferenceEquals(session, expected)))
+                return null;
+
+            return session;
+        }
+
         internal static bool IsRemoteCommandWithinLimit(string text, string[]? args = null)
         {
             if (text.Length > MaxRemoteCommandLength)
@@ -229,11 +241,12 @@ namespace Robust.Server.Console
 
         private void ProcessCommand(MsgConCmd message)
         {
-            var text = message.Text; // SCM
-            var sender = message.MsgChannel;
-            var session = _players.GetSessionByChannel(sender);
-
             // SCM-start
+            var session = GetReadyRemoteSession(_players, message.MsgChannel);
+            if (session == null)
+                return;
+
+            var text = message.Text;
             if (RemoteCommandFilter?.Invoke(session, text) == false)
                 return;
 
@@ -271,18 +284,25 @@ namespace Robust.Server.Console
         private async void HandleConCompletions(MsgConCompletion message)
         {
             // SCM-start
+            var channel = message.MsgChannel;
+            var session = GetReadyRemoteSession(_players, channel);
+            if (session == null)
+                return;
+
             if (!IsRemoteCommandWithinLimit(message.ArgString, message.Args))
             {
-                SendCompletions(message, CompletionResult.Empty);
+                SendCompletions(channel, message.Seq, CompletionResult.Empty);
                 return;
             }
             // SCM-end
 
-            var session = _players.GetSessionByChannel(message.MsgChannel);
-
             var shell = new ConsoleShell(this, session, false);
 
             var result = await CalcCompletions(shell, message.Args, message.ArgString);
+            // SCM-start
+            if (GetReadyRemoteSession(_players, channel, session) == null)
+                return;
+            // SCM-end
 
             if ((result == null) || message.Args.Length <= 1)
             {
@@ -313,23 +333,23 @@ namespace Robust.Server.Console
         done:
 
             // SCM-start
-            SendCompletions(message, result ?? CompletionResult.Empty);
+            SendCompletions(channel, message.Seq, result ?? CompletionResult.Empty);
         }
 
-        private void SendCompletions(MsgConCompletion message, CompletionResult result)
+        private void SendCompletions(INetChannel channel, int seq, CompletionResult result)
         {
-            // SCM-end
+            if (!channel.IsConnected)
+                return;
+
             var msg = new MsgConCompletionResp
             {
                 Result = result,
-                Seq = message.Seq
+                Seq = seq
             };
 
-            if (!message.MsgChannel.IsConnected)
-                return;
-
-            NetManager.ServerSendMessage(msg, message.MsgChannel);
+            NetManager.ServerSendMessage(msg, channel);
         }
+        // SCM-end
 
         private async ValueTask<CompletionResult> CalcCompletionsOrEmpty(IConsoleShell shell, string[] args, string argStr)
         {

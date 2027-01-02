@@ -12,6 +12,7 @@ using Robust.Shared.Physics.Systems;
 using Robust.Client.GameStates;
 using Robust.Server.GameStates;
 using Robust.Shared.Timing;
+using Robust.Shared.Profiling;
 // SCM-end
 using Robust.Shared;
 using Robust.Shared.Configuration;
@@ -406,11 +407,30 @@ public sealed class PvsSystemTests : RobustIntegrationTest
     {
         await using var pair = await StartConnectedPair();
         var (client, server) = pair;
-        var profiler = server.ResolveDependency<Robust.Shared.Profiling.ProfManager>();
-        await server.WaitPost(() => server.ResolveDependency<IConfigurationManager>().SetCVar(CVars.ProfEnabled, true));
+        await RunTicksSync(server, client, 10);
+        var profiler = server.ResolveDependency<ProfManager>();
+        long start = 0;
+        EntityUid distant = default;
+        await server.WaitPost(() =>
+        {
+            var map = server.System<SharedMapSystem>().CreateMap();
+            var uid = server.EntMan.SpawnAttachedTo(null, new EntityCoordinates(map, Vector2.Zero));
+            var session = server.PlayerMan.Sessions.Single();
+            server.PlayerMan.SetAttachedEntity(session, uid);
+            server.PlayerMan.JoinGame(session);
+            server.CfgMan.SetCVar(CVars.NetPVS, true);
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, false);
+            var remoteMap = server.System<SharedMapSystem>().CreateMap();
+            var overrides = server.System<Robust.Server.GameStates.PvsOverrideSystem>();
+            overrides.SetRangeLimited(remoteMap, true);
+            distant = server.EntMan.SpawnAttachedTo(null, new EntityCoordinates(remoteMap, Vector2.Zero));
+            overrides.AddForceSend(distant, session);
+            server.CfgMan.SetCVar(CVars.ProfEnabled, true);
+            start = profiler.Buffer.LogWriteOffset;
+        });
         await RunTicksSync(server, client, 3);
 
-        await server.WaitPost(() =>
+        await server.WaitAssertion(() =>
         {
             foreach (var phase in new[]
                      {
@@ -419,7 +439,90 @@ public sealed class PvsSystemTests : RobustIntegrationTest
                          "Server state", "PVS sync", "PVS prepare", "PVS serialize", "PVS finish"
                      })
                 Assert.That(profiler.GetStringIdx(phase), Is.Not.Null, phase);
+
+            int? Read(string name) => LastPvsValue(profiler, start, name);
+            Assert.That(Read("PVS sessions count"), Is.EqualTo(1));
+            Assert.That(Read("PVS writes"), Is.EqualTo(1));
+            Assert.That(Read("PVS sent"), Is.EqualTo(1));
+            Assert.That(Read("PVS raw bytes"), Is.Positive);
+            Assert.That(Read("PVS payload bytes"), Is.Positive);
+            Assert.That(Read("PVS worker alloc bytes"), Is.Not.Null);
+            Assert.That(Read("PVS entering"), Is.Not.Null);
+            Assert.That(Read("PVS tail us"), Is.GreaterThanOrEqualTo(0));
+            foreach (var phase in new[] { "compute", "write", "compress", "send" })
+            {
+                var total = Read($"PVS {phase} us");
+                Assert.That(total, Is.GreaterThanOrEqualTo(0));
+                Assert.That(Read($"PVS {phase} max us"), Is.EqualTo(total));
+            }
+
+            server.System<Robust.Server.GameStates.PvsOverrideSystem>()
+                .RemoveForceSend(distant, server.PlayerMan.Sessions.Single());
+            start = profiler.Buffer.LogWriteOffset;
         });
+
+        await RunTicksSync(server, client, 1);
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(LastPvsValue(profiler, start, "PVS leaving"), Is.Positive);
+            Assert.That(LastPvsValue(profiler, start, "PVS evicted roots"), Is.EqualTo(1));
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, true);
+            start = profiler.Buffer.LogWriteOffset;
+        });
+
+        await RunTicksSync(server, client, 3);
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(LastPvsValue(profiler, start, "PVS writes"), Is.EqualTo(1));
+            foreach (var key in new[] { "PVS sent", "PVS payload bytes", "PVS compress us", "PVS send us",
+                         "PVS leaving", "PVS evicted roots" })
+                Assert.That(LastPvsValue(profiler, start, key), Is.Null, key);
+        });
+    }
+
+    [Test]
+    public async Task PvsProfileDoesNotCountDummyTraffic()
+    {
+        var server = StartServer();
+        await server.WaitIdleAsync();
+        var players = await server.AddDummySessions(3);
+        var profiler = server.ResolveDependency<ProfManager>();
+        await server.WaitAssertion(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, false);
+            server.CfgMan.SetCVar(CVars.ProfEnabled, true);
+            var start = profiler.Buffer.LogWriteOffset;
+            server.PvsTick(players);
+            Assert.That(LastPvsValue(profiler, start, "PVS full count"), Is.EqualTo(players.Length));
+            Assert.That(LastPvsValue(profiler, start, "PVS ack max ticks"), Is.Zero);
+
+            start = profiler.Buffer.LogWriteOffset;
+            server.PvsTick(players);
+            Assert.That(LastPvsValue(profiler, start, "PVS sessions count"), Is.EqualTo(players.Length));
+            Assert.That(LastPvsValue(profiler, start, "PVS full count"), Is.Zero);
+            Assert.That(LastPvsValue(profiler, start, "PVS ack max ticks"), Is.EqualTo(1));
+            foreach (var key in new[] { "PVS writes", "PVS sent", "PVS raw bytes", "PVS payload bytes",
+                         "PVS write us", "PVS compress us", "PVS send us" })
+                Assert.That(LastPvsValue(profiler, start, key), Is.Zero, key);
+        });
+    }
+
+    private static int? LastPvsValue(ProfManager profiler, long start, string name)
+    {
+        var id = profiler.GetStringIdx(name);
+        var buffer = profiler.Buffer;
+        Assert.That(buffer.LogWriteOffset - start, Is.LessThanOrEqualTo(buffer.LogBuffer.LongLength));
+        for (var i = buffer.LogWriteOffset - 1; i >= start; i--)
+        {
+            ref readonly var entry = ref buffer.Log(i);
+            if (entry.Type != ProfLogType.Value || entry.Value.StringId != id)
+                continue;
+
+            Assert.That(entry.Value.Value.Type, Is.EqualTo(ProfValueType.Int32), name);
+            return entry.Value.Value.Int32;
+        }
+
+        return null;
     }
     // SCM-end
 

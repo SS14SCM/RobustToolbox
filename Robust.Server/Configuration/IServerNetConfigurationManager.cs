@@ -23,5 +23,11 @@ public interface IServerNetConfigurationManager : INetConfigurationManager
 
     /// <summary>Restore the settings still controlled by the current performance test.</summary>
     void ResetPerformanceOverrides();
+
+    /// <summary>
+    /// Enable profiling temporarily with at least this many log entries.
+    /// Pass null to restore settings that the host has not changed in the meantime.
+    /// </summary>
+    void SetProfilerOverride(int? minimumBufferSize);
     // SCM-end
 }

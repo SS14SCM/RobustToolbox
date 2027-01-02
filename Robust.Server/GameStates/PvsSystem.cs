@@ -174,6 +174,32 @@ internal sealed partial class PvsSystem : EntitySystem
 
     private bool _async;
 
+    // SCM-start
+    // Index zero is the replay job. Each session owns one slot until serialization and synchronous sends return.
+    private PvsWorkSample[] _workSamples = [];
+    private bool _profileWork;
+    private long _serializeReturned;
+
+    private struct PvsWorkSample
+    {
+        public long Compute, Write, Compress, Send, Finished, Allocated;
+        public int RawBytes, PayloadBytes, Entering, Leaving, EvictedRoots;
+        public uint AckAge;
+        public bool Full, Wrote, Sent;
+    }
+
+    private struct WorkDuration
+    {
+        public long Sum, Max;
+
+        public void Add(long ticks)
+        {
+            Sum += ticks;
+            Max = Math.Max(Max, ticks);
+        }
+    }
+    // SCM-end
+
     private DefaultObjectPool<PvsThreadResources> _threadResourcesPool = default!;
     private EntityEventBus.DirectedEventHandler?[]? _getStateHandlers;
 
@@ -318,6 +344,18 @@ internal sealed partial class PvsSystem : EntitySystem
         using (_tickProfiler.Group("PVS prepare")) // SCM
             BeforeSerializeStates();
 
+        // SCM-start
+        _profileWork = _tickProfiler.IsEnabled;
+        if (_profileWork)
+        {
+            var count = _sessions.Length + 1;
+            if (_workSamples.Length < count)
+                _workSamples = new PvsWorkSample[Math.Max(count, _workSamples.Length * 2)];
+            else
+                Array.Clear(_workSamples, 0, count);
+        }
+        // SCM-end
+
         // Construct & serialize the game state for each player (and update the replay).
         using (_tickProfiler.Group("PVS serialize")) // SCM
             SerializeStates();
@@ -340,7 +378,73 @@ internal sealed partial class PvsSystem : EntitySystem
 
         using (_tickProfiler.Group("PVS leave")) // SCM
             ProcessLeavePvs();
+
+        // SCM-start
+        if (_profileWork)
+            WriteWorkProfile();
+        // SCM-end
     }
+
+    // SCM-start
+    private static int WorkMicroseconds(long ticks)
+        => int.CreateSaturating(ticks * (1_000_000.0 / System.Diagnostics.Stopwatch.Frequency));
+
+    private void WriteWorkProfile()
+    {
+        // Per-session wall times overlap across threads. They do not add up to tick time.
+        WorkDuration compute = default, write = default, compress = default, send = default;
+        long raw = 0, payload = 0, allocated = 0, entering = 0, leaving = 0, evictedRoots = 0;
+        var last = _workSamples[0].Finished;
+        uint ackAge = 0;
+        int writes = 0, sent = 0, full = 0;
+        foreach (ref readonly var sample in _workSamples.AsSpan(1, _sessions.Length))
+        {
+            compute.Add(sample.Compute);
+            write.Add(sample.Write);
+            compress.Add(sample.Compress);
+            send.Add(sample.Send);
+            last = Math.Max(last, sample.Finished);
+            allocated += sample.Allocated;
+            raw += sample.RawBytes;
+            payload += sample.PayloadBytes;
+            ackAge = Math.Max(ackAge, sample.AckAge);
+            entering += sample.Entering;
+            leaving += sample.Leaving;
+            evictedRoots += sample.EvictedRoots;
+            if (sample.Wrote)
+                writes++;
+            if (sample.Sent)
+                sent++;
+            if (sample.Full)
+                full++;
+        }
+
+        _tickProfiler.WriteValue("PVS sessions count", _sessions.Length);
+        _tickProfiler.WriteValue("PVS writes", writes);
+        _tickProfiler.WriteValue("PVS raw bytes", int.CreateSaturating(raw));
+        _tickProfiler.WriteValue("PVS ack max ticks", int.CreateSaturating(ackAge));
+        _tickProfiler.WriteValue("PVS full count", full);
+        _tickProfiler.WriteValue("PVS entering", int.CreateSaturating(entering));
+        _tickProfiler.WriteValue("PVS worker alloc bytes", int.CreateSaturating(allocated));
+        _tickProfiler.WriteValue("PVS compute us", WorkMicroseconds(compute.Sum));
+        _tickProfiler.WriteValue("PVS compute max us", WorkMicroseconds(compute.Max));
+        _tickProfiler.WriteValue("PVS write us", WorkMicroseconds(write.Sum));
+        _tickProfiler.WriteValue("PVS write max us", WorkMicroseconds(write.Max));
+        _tickProfiler.WriteValue("PVS tail us", last == 0 ? 0 : WorkMicroseconds(_serializeReturned - last));
+
+        if (!_sendJob.Profile)
+            return;
+
+        _tickProfiler.WriteValue("PVS leaving", int.CreateSaturating(leaving));
+        _tickProfiler.WriteValue("PVS evicted roots", int.CreateSaturating(evictedRoots));
+        _tickProfiler.WriteValue("PVS sent", sent);
+        _tickProfiler.WriteValue("PVS payload bytes", int.CreateSaturating(payload));
+        _tickProfiler.WriteValue("PVS compress us", WorkMicroseconds(compress.Sum));
+        _tickProfiler.WriteValue("PVS compress max us", WorkMicroseconds(compress.Max));
+        _tickProfiler.WriteValue("PVS send us", WorkMicroseconds(send.Sum));
+        _tickProfiler.WriteValue("PVS send max us", WorkMicroseconds(send.Max));
+    }
+    // SCM-end
 
     private void ResetParallelism(int _) => ResetParallelism();
     private void ResetParallelism()

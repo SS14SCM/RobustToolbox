@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent; // SCM
+using Stopwatch = System.Diagnostics.Stopwatch; // SCM
 using System.Threading.Tasks;
 using Prometheus;
 using Robust.Shared.GameObjects;
@@ -67,6 +68,9 @@ internal sealed partial class PvsSystem
                 _serializeOptions.MaxDegreeOfParallelism = parallelism;
                 Parallel.For(-1, _sessions.Length, _serializeOptions, _serializeCallback ??= SerializeState);
             }
+
+            if (_profileWork)
+                _serializeReturned = Stopwatch.GetTimestamp();
         }
         finally
         {
@@ -94,7 +98,7 @@ internal sealed partial class PvsSystem
             ServerGameStateManager.PvsEventSource.Log.WorkStart(_gameTiming.CurTick.Value, i, guid);
 
             if (i >= 0)
-                SerializeSessionState(_sessions[i]);
+                SerializeSessionState(_sessions[i], i); // SCM
             else
                 _replay.Update();
 
@@ -108,17 +112,37 @@ internal sealed partial class PvsSystem
             throw;
 #endif
         }
+
+        // SCM-start
+        if (_profileWork)
+            _workSamples[i + 1].Finished = Stopwatch.GetTimestamp();
+        // SCM-end
     }
 
     /// <summary>
     /// Get and serialize a <see cref="GameState"/> for a single session.
     /// </summary>
-    private void SerializeSessionState(PvsSession data)
+    private void SerializeSessionState(PvsSession data, int index) // SCM
     {
         // SCM-start
         try
         {
+            var allocated = _profileWork ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            var start = _profileWork ? Stopwatch.GetTimestamp() : 0;
             var state = ComputeSessionState(data);
+            if (_profileWork)
+            {
+                ref var sample = ref _workSamples[index + 1];
+                sample.Compute = Stopwatch.GetTimestamp() - start;
+                sample.Full = data.FromTick == GameTick.Zero;
+                if (data.LastReceivedAck != GameTick.Zero && data.LastReceivedAck < _gameTiming.CurTick)
+                    sample.AckAge = _gameTiming.CurTick.Value - data.LastReceivedAck.Value;
+
+                // Includes resends. Unculled sessions bypass the budget and may retain old counts.
+                if (CullingEnabled && !data.DisableCulling)
+                    sample.Entering = data.Budget.EnteringSent;
+            }
+
             InterlockedHelper.Min(ref _oldestAck, data.FromTick.Value);
             DebugTools.AssertEqual(data.StateStream, null);
 
@@ -127,9 +151,22 @@ internal sealed partial class PvsSystem
             if (data.Session.Channel is not DummyChannel)
             {
                 var stream = data.GetStateBuffer();
+                if (_profileWork)
+                    start = Stopwatch.GetTimestamp();
                 _serializer.SerializeDirect(stream, state);
+                if (_profileWork)
+                {
+                    ref var sample = ref _workSamples[index + 1];
+                    sample.Write = Stopwatch.GetTimestamp() - start;
+                    sample.Wrote = true;
+                    sample.RawBytes = int.CreateSaturating(stream.Length);
+                }
+
                 data.StateStream = stream;
             }
+
+            if (_profileWork)
+                _workSamples[index + 1].Allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         }
         finally
         {

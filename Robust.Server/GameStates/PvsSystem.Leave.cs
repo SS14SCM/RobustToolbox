@@ -24,6 +24,7 @@ internal sealed partial class PvsSystem
 
         DebugTools.AssertNull(_leaveTask);
 
+        _leaveJob.Profile = _profileWork && !_async; // SCM
         if (_async)
         {
             _leaveTask = StartPvsJob(_leaveWork, _leaveJob, _leaveJob.Count); // SCM
@@ -38,7 +39,7 @@ internal sealed partial class PvsSystem
     /// Figure out what entities are no longer visible to the client. These entities are sent reliably to the client
     /// in a separate net message. This has to be called after EntityData.LastSent is updated.
     /// </summary>
-    private void ProcessLeavePvs(PvsSession session)
+    private void ProcessLeavePvs(PvsSession session, int index) // SCM
     {
         if (session.DisableCulling || session.Session.Status != SessionStatus.InGame)
             return;
@@ -64,6 +65,10 @@ internal sealed partial class PvsSystem
                 var root = IndexToNetEntity(intPtr);
                 session.Evicted.Add((root, evictTick));
                 session.EvictedRoots.Add(root);
+                // SCM-start
+                if (_leaveJob.Profile)
+                    _workSamples[index + 1].EvictedRoots++;
+                // SCM-end
                 data = new PvsData { Evicted = evictTick };
                 continue;
             }
@@ -79,6 +84,11 @@ internal sealed partial class PvsSystem
 
         if (session.LeftView.Count == 0 && session.LeftViewChunkEntities.Count == 0)
             return;
+
+        // SCM-start
+        if (_leaveJob.Profile)
+            _workSamples[index + 1].Leaving = session.LeftView.Count + session.LeftViewChunkEntities.Count;
+        // SCM-end
 
         var pvsMessage = new MsgStateLeavePvs
         {
@@ -100,6 +110,7 @@ internal sealed partial class PvsSystem
     private sealed class PvsLeaveJob(PvsSystem pvs) : IParallelRobustJob
     {
         private readonly PvsSystem _pvs = pvs;
+        public bool Profile;
         public int BatchSize => 2;
         // SCM-end
         public int Count => _pvs._sessions.Length;
@@ -109,7 +120,7 @@ internal sealed partial class PvsSystem
         {
             try
             {
-                _pvs.ProcessLeavePvs(_pvs._sessions[index]);
+                _pvs.ProcessLeavePvs(_pvs._sessions[index], index); // SCM
             }
             catch (Exception e)
             {

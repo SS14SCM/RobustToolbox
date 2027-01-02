@@ -76,6 +76,22 @@ internal sealed partial class ServerNetConfigurationManager : NetConfigurationMa
         foreach (var cvar in PerformanceCVars)
             SetTemporaryOverride(cvar, null);
     }
+
+    public void SetProfilerOverride(int? minimumBufferSize)
+    {
+        // A network/parallelism experiment and the slow tick monitor can end independently.
+        if (minimumBufferSize is not { } size)
+        {
+            SetTemporaryOverride(CVars.ProfEnabled, null);
+            SetTemporaryOverride(CVars.ProfBufferSize, null);
+            return;
+        }
+
+        if (GetCVar(CVars.ProfBufferSize) < size)
+            SetTemporaryOverride(CVars.ProfBufferSize, size);
+
+        SetTemporaryOverride(CVars.ProfEnabled, true);
+    }
     // SCM-end
 
     /// <inheritdoc />

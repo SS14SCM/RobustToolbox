@@ -1,4 +1,5 @@
 using System;
+using Stopwatch = System.Diagnostics.Stopwatch; // SCM
 using Prometheus;
 using Robust.Shared.Log;
 using Robust.Shared.Network;
@@ -20,6 +21,9 @@ internal sealed partial class PvsSystem
         DebugTools.AssertNull(_sendTask);
         _sendTick = _gameTiming.CurTick;
         // SCM-start
+        // The previous job has joined. Async workers must not touch the profiler slots,
+        // even if the server changes the async setting while this job is in flight.
+        _sendJob.Profile = _profileWork && !_async;
         if (_sendJob.Count == 0)
             return;
         // SCM-end
@@ -34,7 +38,7 @@ internal sealed partial class PvsSystem
         _parallelManager.ProcessNow(_sendJob, _sendJob.Count);
     }
 
-    private void SendSessionState(PvsSession data, ZStdCompressionContext ctx, GameTick sendTick)
+    private void SendSessionState(PvsSession data, ZStdCompressionContext ctx, GameTick sendTick, int index) // SCM
     {
         var stateStream = data.StateStream;
         data.StateStream = null;
@@ -46,14 +50,34 @@ internal sealed partial class PvsSystem
             if (!data.Session.Channel.IsConnected || stateStream == null) // SCM - serialization may have failed.
                 return;
 
+            // SCM-start
+            var profile = _sendJob.Profile;
+            var start = profile ? Stopwatch.GetTimestamp() : 0;
             using var payload = ZStdPayload.Create(stateStream, ctx, MsgState.CompressionThreshold);
+            if (profile)
+                _workSamples[index + 1].Compress = Stopwatch.GetTimestamp() - start;
+            // SCM-end
             var msg = new MsgState
             {
                 Payload = payload,
                 ForceSendReliably = data.ForceSendReliably
             };
 
+            // SCM-start
+            if (profile)
+                start = Stopwatch.GetTimestamp();
             _netMan.ServerSendMessage(msg, data.Session.Channel);
+            if (profile)
+            {
+                ref var sample = ref _workSamples[index + 1];
+                sample.Send = Stopwatch.GetTimestamp() - start;
+                if (msg.HasWritten)
+                {
+                    sample.Sent = true;
+                    sample.PayloadBytes = payload.Data.Length;
+                }
+            }
+            // SCM-end
             // The channel can disconnect between our check and the network manager's check.
             if (msg.HasWritten && msg.ShouldSendReliably())
             {
@@ -84,6 +108,7 @@ internal sealed partial class PvsSystem
     private sealed class PvsSendJob(PvsSystem pvs) : IParallelRobustJob
     {
         private readonly PvsSystem _pvs = pvs;
+        public bool Profile;
         public int BatchSize => 1;
         // SCM-end
         public int Count => _pvs._sessions.Length;
@@ -99,7 +124,7 @@ internal sealed partial class PvsSystem
 
             try
             {
-                _pvs.SendSessionState(data, resource.CompressionContext, _pvs._sendTick);
+                _pvs.SendSessionState(data, resource.CompressionContext, _pvs._sendTick, index); // SCM
             }
             catch (Exception e)
             {
